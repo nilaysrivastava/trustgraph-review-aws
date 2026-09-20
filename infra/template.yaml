@@ -1,6 +1,16 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
-Description: TrustGraph Review synthetic human-in-the-loop demonstration
+Description: TrustGraph Review demo - one stack owns serverless application and deployment artifacts
+
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
+  com.aws.cloudformation.Context:
+    arch: HTTP API -> Lambda/EventBridge -> Express workflow -> deterministic inference; Cognito protects analyst routes
+    must:
+      - preserve bootstrap logical IDs for ECR and deployment artifacts
+      - keep secrets external and CORS restricted to one explicit origin
+    ref: [{at: docs/DEPLOYMENT.md, has: deployment order and ownership constraints, scope: shared}]
 
 Parameters:
   StageName: {Type: String, Default: dev, AllowedPattern: "^[a-z0-9-]+$"}
@@ -120,6 +130,40 @@ Resources:
       EncryptionConfiguration: {EncryptionType: AES256}
       LifecyclePolicy:
         LifecyclePolicyText: '{"rules":[{"rulePriority":1,"description":"retain ten images","selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":10},"action":{"type":"expire"}}]}'
+
+  DeploymentArtifactsBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: private packaging store avoids a separately managed SAM bootstrap stack outside the deployment role boundary
+        must:
+          - retain same logical ID and properties in both templates
+          - block public access and require TLS
+        mutable: change-with-constraints
+    Properties:
+      BucketEncryption: {ServerSideEncryptionConfiguration: [{ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}}]}
+      PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
+      VersioningConfiguration: {Status: Enabled}
+      LifecycleConfiguration: {Rules: [{Id: expire-deployment-artifacts, Status: Enabled, ExpirationInDays: 7, NoncurrentVersionExpiration: {NoncurrentDays: 7}}]}
+  DeploymentArtifactsBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: denies plaintext transport to packaging artifacts
+        must: [keep aws:SecureTransport deny]
+    Properties:
+      Bucket: !Ref DeploymentArtifactsBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: {AWS: "*"}
+            Action: "s3:*"
+            Resource: [!GetAtt DeploymentArtifactsBucket.Arn, !Sub "${DeploymentArtifactsBucket.Arn}/*"]
+            Condition: {Bool: {"aws:SecureTransport": "false"}}
 
   ScanStateMachine:
     Type: AWS::Serverless::StateMachine
@@ -334,3 +378,4 @@ Outputs:
   EventBusName: {Value: !Ref ScanEventBus}
   StateMachineArn: {Value: !Ref ScanStateMachine}
   InferenceRepositoryUri: {Value: !GetAtt InferenceRepository.RepositoryUri}
+  DeploymentArtifactsBucketName: {Value: !Ref DeploymentArtifactsBucket}

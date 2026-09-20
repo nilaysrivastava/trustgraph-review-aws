@@ -1,5 +1,15 @@
 AWSTemplateFormatVersion: "2010-09-09"
-Description: TrustGraph development ECR bootstrap for the first stack change set
+Description: TrustGraph deployment bootstrap - keeps ECR and SAM artifacts in the application stack
+
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
+  com.aws.cloudformation.Context:
+    arch: one stack owns immutable inference images and private SAM packaging artifacts
+    must:
+      - InferenceRepository logical ID and properties must match the full template
+      - DeploymentArtifactsBucket logical ID and properties must match the full template
+    ref: [{at: docs/DEPLOYMENT.md, has: deployment order and ownership constraints, scope: shared}]
 
 Parameters:
   StageName: {Type: String, Default: dev, AllowedPattern: "^[a-z0-9-]+$"}
@@ -15,5 +25,40 @@ Resources:
       LifecyclePolicy:
         LifecyclePolicyText: '{"rules":[{"rulePriority":1,"description":"retain ten images","selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":10},"action":{"type":"expire"}}]}'
 
+  DeploymentArtifactsBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: private packaging store avoids a separately managed SAM bootstrap stack outside the deployment role boundary
+        must:
+          - retain same logical ID and properties in both templates
+          - block public access and require TLS
+        mutable: change-with-constraints
+    Properties:
+      BucketEncryption: {ServerSideEncryptionConfiguration: [{ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}}]}
+      PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
+      VersioningConfiguration: {Status: Enabled}
+      LifecycleConfiguration: {Rules: [{Id: expire-deployment-artifacts, Status: Enabled, ExpirationInDays: 7, NoncurrentVersionExpiration: {NoncurrentDays: 7}}]}
+  DeploymentArtifactsBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: denies plaintext transport to packaging artifacts
+        must: [keep aws:SecureTransport deny]
+    Properties:
+      Bucket: !Ref DeploymentArtifactsBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: {AWS: "*"}
+            Action: "s3:*"
+            Resource: [!GetAtt DeploymentArtifactsBucket.Arn, !Sub "${DeploymentArtifactsBucket.Arn}/*"]
+            Condition: {Bool: {"aws:SecureTransport": "false"}}
+
 Outputs:
   InferenceRepositoryUri: {Value: !GetAtt InferenceRepository.RepositoryUri}
+  DeploymentArtifactsBucketName: {Value: !Ref DeploymentArtifactsBucket}

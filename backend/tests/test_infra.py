@@ -61,11 +61,17 @@ def test_ecr_has_one_cloudformation_owner_and_immutable_image_input() -> None:
     bootstrap = yaml.load((root / "infra" / "ecr-bootstrap.yaml").read_text(), Loader=SamLoader)
     full_repositories = {key: value for key, value in full["Resources"].items() if value["Type"] == "AWS::ECR::Repository"}
     assert set(full_repositories) == {"InferenceRepository"}
-    assert set(bootstrap["Resources"]) == {"InferenceRepository"}
+    assert set(bootstrap["Resources"]) == {
+        "InferenceRepository",
+        "DeploymentArtifactsBucket",
+        "DeploymentArtifactsBucketPolicy",
+    }
     assert bootstrap["Resources"]["InferenceRepository"] == full_repositories["InferenceRepository"]
+    assert bootstrap["Resources"]["DeploymentArtifactsBucket"] == full["Resources"]["DeploymentArtifactsBucket"]
+    assert bootstrap["Resources"]["DeploymentArtifactsBucketPolicy"] == full["Resources"]["DeploymentArtifactsBucketPolicy"]
     deployment = (root / "docs" / "DEPLOYMENT.md").read_text()
     assert "infra/ecr-bootstrap.yaml" in deployment
-    assert "do not call `ecr create-repository`" in deployment
+    assert "do not call `ecr create-repository`" in deployment.lower()
     assert "`--resolve-image-repos`" in deployment
     assert "single CloudFormation owner" in deployment
 
