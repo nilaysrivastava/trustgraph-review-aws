@@ -1,0 +1,48 @@
+{
+  "featureCount": 11,
+  "limitations": [
+    "Evaluated only on deterministic synthetic structures.",
+    "No calibration or validity claim transfers to real payment activity.",
+    "A small linear readout limits representation capacity."
+  ],
+  "modelVersion": "structural-risk-v1",
+  "normalizationFit": "train only",
+  "results": {
+    "test": {
+      "accounts": 25,
+      "baseline": {
+        "accuracy": 1.0,
+        "f1": 1.0,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      "components": 5,
+      "structural": {
+        "accuracy": 1.0,
+        "f1": 1.0,
+        "precision": 1.0,
+        "recall": 1.0
+      }
+    },
+    "validation": {
+      "accounts": 25,
+      "baseline": {
+        "accuracy": 1.0,
+        "f1": 1.0,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      "components": 5,
+      "structural": {
+        "accuracy": 1.0,
+        "f1": 1.0,
+        "precision": 1.0,
+        "recall": 1.0
+      }
+    }
+  },
+  "seed": 17092026,
+  "splitPolicy": "complete component replicas: 0-1 train, 2 validation, 3 test",
+  "syntheticOnly": true,
+  "thresholdSelection": "validation only"
+}

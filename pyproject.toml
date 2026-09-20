@@ -1,0 +1,22 @@
+[tool.pytest.ini_options]
+testpaths = ["backend/tests", "model_pipeline/tests"]
+addopts = "-ra"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 140
+exclude = ["frontend"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+packages = ["backend", "model_pipeline", "inference"]
+exclude = ["backend/tests", "model_pipeline/tests"]
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["boto3.*", "botocore.*", "yaml.*"]
+ignore_missing_imports = true

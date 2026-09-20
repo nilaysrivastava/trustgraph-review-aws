@@ -1,0 +1,13 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "TrustExactBootstrapUser",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": "arn:aws:iam::052795572090:user/TrustGraphDeployer"
+      },
+      "Action": "sts:AssumeRole"
+    }
+  ]
+}

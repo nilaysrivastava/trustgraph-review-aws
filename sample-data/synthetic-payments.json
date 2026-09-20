@@ -1,0 +1,49 @@
+{
+  "source": "synthetic-demo",
+  "events": [
+    {
+      "eventId": "evt-demo-001",
+      "occurredAt": "2026-09-17T10:00:00Z",
+      "accountAlias": "acct-alpha",
+      "amountPaise": 480000,
+      "currency": "INR",
+      "deviceId": "device-shared-01",
+      "cardFingerprint": "card-shared-01",
+      "ip": "203.0.113.10",
+      "beneficiaryAlias": "merchant-demo-a"
+    },
+    {
+      "eventId": "evt-demo-002",
+      "occurredAt": "2026-09-17T10:02:00Z",
+      "accountAlias": "acct-beta",
+      "amountPaise": 510000,
+      "currency": "INR",
+      "deviceId": "device-shared-01",
+      "cardFingerprint": "card-shared-01",
+      "ip": "203.0.113.11",
+      "beneficiaryAlias": "merchant-demo-a"
+    },
+    {
+      "eventId": "evt-demo-003",
+      "occurredAt": "2026-09-17T10:04:00Z",
+      "accountAlias": "acct-gamma",
+      "amountPaise": 495000,
+      "currency": "INR",
+      "deviceId": "device-shared-01",
+      "cardFingerprint": "card-shared-01",
+      "ip": "203.0.113.12",
+      "beneficiaryAlias": "merchant-demo-a"
+    },
+    {
+      "eventId": "evt-demo-004",
+      "occurredAt": "2026-09-17T10:06:00Z",
+      "accountAlias": "acct-normal",
+      "amountPaise": 12000,
+      "currency": "INR",
+      "deviceId": "device-normal-01",
+      "cardFingerprint": "card-normal-01",
+      "ip": "198.51.100.10",
+      "beneficiaryAlias": "merchant-demo-b"
+    }
+  ]
+}
