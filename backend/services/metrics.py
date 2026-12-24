@@ -1,41 +1,21 @@
 from __future__ import annotations
 
-from collections import Counter
 from typing import Any
 
+from backend.domain.models import CaseFilter
 from backend.repositories.base import Repository
 
 
 def operational_metrics(repository: Repository) -> dict[str, Any]:
-    scans = repository.all_scans()
-    cases = repository.all_cases()
-    recent_scans = sorted(scans, key=lambda scan: scan.createdAt, reverse=True)[:5]
-    recent_cases = sorted(cases, key=lambda case: case.createdAt, reverse=True)[:5]
+    """Totals come from counters kept in the write transactions, so this stays cheap however many cases exist."""
+    counts = repository.counts()
+    cases, _ = repository.list_cases(CaseFilter(), 5)
     return {
-        "scans": {"total": len(scans), "byStatus": dict(Counter(scan.status for scan in scans))},
-        "cases": {"total": len(cases), "byStatus": dict(Counter(case.status for case in cases))},
-        "decisions": {
-            "total": sum(case.decision is not None for case in cases),
-            "byValue": dict(Counter(case.decision.decision.value for case in cases if case.decision)),
-        },
+        "scans": {"total": sum(counts.scans.values()), "byStatus": counts.scans},
+        "cases": {"total": sum(counts.cases.values()), "byStatus": counts.cases},
+        "decisions": {"total": sum(counts.decisions.values()), "byValue": counts.decisions},
         "recentScans": [
-            {
-                "scanId": scan.scanId,
-                "status": scan.status,
-                "stage": scan.stage,
-                "createdAt": scan.createdAt,
-                "updatedAt": scan.updatedAt,
-            }
-            for scan in recent_scans
+            scan.model_dump(include={"scanId", "status", "stage", "createdAt", "updatedAt"}) for scan in repository.recent_scans(5)
         ],
-        "recentCases": [
-            {
-                "caseId": case.caseId,
-                "status": case.status,
-                "pattern": case.pattern,
-                "score": case.score,
-                "createdAt": case.createdAt,
-            }
-            for case in recent_cases
-        ],
+        "recentCases": [case.model_dump(include={"caseId", "status", "pattern", "score", "createdAt"}) for case in cases],
     }

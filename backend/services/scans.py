@@ -1,173 +1,161 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
-from pathlib import Path
+import time
+from collections.abc import Callable
 from typing import Any
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from backend.domain.models import AuditRecord, CaseRecord, Evidence, Recommendation, ScanRecord, ScanRequest
 from backend.domain.security import sanitize_event
-from backend.repositories.base import Repository
-from model_pipeline.online import OnlineInference
+from backend.repositories.base import TERMINAL, ConflictError, Repository
+from backend.shared.clock import utc_now
+from backend.shared.logging import log_failure, metric
 
-BUNDLE_PATH = Path(__file__).parents[2] / "model_pipeline" / "artifacts" / "v1"
+STAGES = ("queued", "link history", "score graph", "open cases", "done")
+HISTORY_DAYS = 30
+MAX_HISTORY_EVENTS = 1_500
+Analyzer = Callable[[list[dict[str, Any]], list[dict[str, Any]]], dict[str, Any]]
 
 
-def _now() -> str:
-    return datetime.now(UTC).isoformat()
+class ScanPipeline:
+    """The scan lifecycle: create -> prepare -> score -> finalize.
 
+    Each step reads and writes stored documents and passes only the scan ID on, so steps can be retried and the
+    orchestrator never carries payment data. Every step is idempotent because EventBridge and Step Functions
+    Express both deliver at least once.
+    """
 
-class ScanService:
-    def __init__(self, repository: Repository, token_secret: bytes, bundle_path: Path = BUNDLE_PATH) -> None:
+    def __init__(self, repository: Repository) -> None:
         self.repository = repository
-        self.token_secret = token_secret
-        self.inference = OnlineInference(bundle_path)
 
-    def create(self, request: ScanRequest, scan_id: str | None = None) -> tuple[ScanRecord, list[dict[str, Any]]]:
-        scan_id = scan_id or str(uuid4())
-        timestamp = _now()
-        scan = ScanRecord(
-            scanId=scan_id, status="queued", createdAt=timestamp, updatedAt=timestamp, source=request.source, stage="validate"
+    def create(self, request: ScanRequest, scan_id: str, token_secret: bytes) -> ScanRecord:
+        now = utc_now()
+        scan = ScanRecord(scanId=scan_id, status="queued", createdAt=now, updatedAt=now, source=request.source, stage="queued")
+        events = [sanitize_event(event.model_dump(mode="json", exclude_none=True), token_secret) for event in request.events]
+        self.repository.put_document(scan_id, "input", {"events": events})
+        self.repository.create_scan(scan)
+        return scan
+
+    def prepare(self, scan_id: str) -> None:
+        """Attach earlier payments by other accounts that share an identifier, so a ring split over days is still one ring."""
+        self._advance(scan_id, "link history")
+        events = self.repository.get_document(scan_id, "input")["events"]
+        history = self.repository.linked_events(events, int(time.time()), MAX_HISTORY_EVENTS)
+        self.repository.put_document(scan_id, "window", {"events": events, "history": history})
+        self._advance(scan_id, "score graph")
+
+    def score(self, scan_id: str, analyze: Analyzer) -> None:
+        window = self.repository.get_document(scan_id, "window")
+        self.repository.put_document(scan_id, "analysis", analyze(window["events"], window["history"]))
+
+    def finalize(self, scan_id: str) -> ScanRecord:
+        scan = self._advance(scan_id, "open cases")
+        analysis = self.repository.get_document(scan_id, "analysis")
+        # Rings arrive largest first and the queue shows the newest case first, so open them in reverse.
+        case_ids = [self._open_case(scan, ring, analysis["modelVersion"]) for ring in reversed(analysis["rings"])][::-1]
+        nodes = [
+            {**account, "caseId": case_ids[account["ring"]] if account["ring"] is not None else None} for account in analysis["accounts"]
+        ]
+        events = self.repository.get_document(scan_id, "input")["events"]
+        self.repository.save_links(events, int(time.time()) + HISTORY_DAYS * 86_400)
+        finished = scan.model_copy(
+            update={
+                "status": "succeeded",
+                "stage": "done",
+                "updatedAt": utc_now(),
+                "nodes": [{key: value for key, value in node.items() if key != "ring"} for node in nodes],
+                "edges": analysis["links"],
+                "linksOmitted": analysis["linksOmitted"],
+                "caseIds": case_ids,
+            }
         )
-        self.repository.put_scan(scan)
-        sanitized = [sanitize_event(event.model_dump(mode="json", exclude_none=True), self.token_secret) for event in request.events]
-        object_key = self.repository.put_sanitized_input(scan_id, {"source": request.source, "events": sanitized})
-        scan = scan.model_copy(update={"objectKey": object_key, "stage": "persist input", "updatedAt": _now()})
-        self.repository.put_scan(scan)
-        return scan, sanitized
-
-    def process(
-        self, scan_id: str, sanitized: list[dict[str, Any]], fail_at: str | None = None, predictions: list[dict[str, Any]] | None = None
-    ) -> ScanRecord:
-        scan = self.repository.get_scan(scan_id)
-        if scan is None:
-            raise KeyError(scan_id)
-        try:
-            scan = scan.model_copy(update={"status": "running", "stage": "sanitize/tokenize", "updatedAt": _now()})
-            self.repository.put_scan(scan)
-            if fail_at == "sanitize/tokenize":
-                raise RuntimeError("injected failure")
-            scan = scan.model_copy(update={"stage": "project graph"})
-            self.repository.put_scan(scan)
-            projection, nodes, tensor = self.inference.feature_tensor(sanitized)
-            if fail_at == "project graph":
-                raise RuntimeError("injected failure")
-            predictions = predictions if predictions is not None else self.inference.predict(sanitized)
-            predictions_by_node = {item["accountToken"]: item for item in predictions}
-            degrees = {node: int(tensor[index][0]) for index, node in enumerate(nodes)}
-            node_output: list[dict[str, Any]] = []
-            all_evidence_ids: list[str] = []
-            for index, node in enumerate(nodes):
-                prediction = predictions_by_node[node]
-                pattern = self._pattern(tensor[index])
-                needs_review = bool(prediction["review"]) or pattern != "normal"
-                evidence_id = f"evd-{scan_id[:8]}-{index}"
-                evidence = Evidence(
-                    evidenceId=evidence_id,
-                    claim=f"Opaque account has {degrees[node]} projected neighbors with pattern {pattern}.",
-                    sourceType="deterministic_feature",
-                    sourceRef=f"scan:{scan_id}:node:{index}",
-                    attributes={"degree": degrees[node], "pattern": pattern, "score": round(float(prediction["score"]), 6)},
-                )
-                all_evidence_ids.append(evidence_id)
-                alias = f"account-{index + 1:03d}"
-                node_status = "high_risk" if needs_review and float(prediction["score"]) >= 0.75 else "review" if needs_review else "normal"
-                node_output.append(
-                    {
-                        "id": alias,
-                        "score": prediction["score"],
-                        "pattern": pattern,
-                        "evidenceIds": [evidence_id],
-                        "status": node_status,
-                    }
-                )
-                if needs_review:
-                    self._create_case(scan_id, node, alias, pattern, float(prediction["score"]), tensor[index], evidence)
-            aliases = {node: f"account-{index + 1:03d}" for index, node in enumerate(nodes)}
-            edges = [
-                {
-                    "source": aliases[edge.source],
-                    "target": aliases[edge.target],
-                    "weight": edge.weight,
-                    "sharedTypes": list(edge.shared_types),
-                }
-                for edge in projection.edges
-            ]
-            scan = scan.model_copy(
-                update={
-                    "status": "succeeded",
-                    "stage": "finalize scan",
-                    "updatedAt": _now(),
-                    "nodes": node_output,
-                    "edges": edges,
-                    "evidenceIds": all_evidence_ids,
-                }
-            )
-            self.repository.put_scan(scan)
-            self.repository.put_audit(
-                AuditRecord(
-                    auditId=str(uuid4()),
-                    occurredAt=_now(),
-                    eventType="SCAN_SUCCEEDED",
-                    actorId="system",
-                    scanId=scan_id,
-                    attributes={"nodeCount": len(nodes), "edgeCount": len(edges)},
-                )
-            )
-            return scan
-        except Exception:
-            failed = scan.model_copy(update={"status": "failed", "safeError": "The scan could not be completed.", "updatedAt": _now()})
-            self.repository.put_scan(failed)
-            return failed
-
-    @staticmethod
-    def _pattern(row: list[float]) -> str:
-        if row[2] >= 4 and row[3] >= 4:
-            return "dense_collusion"
-        if row[2] >= 4:
-            return "shared_device"
-        if row[0] >= 4:
-            return "fan_out"
-        if row[3] >= 2:
-            return "cycle"
-        return "normal"
-
-    def _create_case(
-        self, scan_id: str, token: str, alias: str, pattern: str, score: float, embedding: list[float], evidence: Evidence
-    ) -> None:
-        case_id = str(uuid4())
-        created = _now()
-        recommendation = Recommendation(
-            recommendationId=str(uuid4()),
-            caseId=case_id,
-            createdAt=created,
-            modelVersion=self.inference.bundle.state["modelVersion"],
-            score=score,
-            recommendation="review",
-            evidenceIds=[evidence.evidenceId],
-        )
-        case = CaseRecord(
-            caseId=case_id,
-            scanId=scan_id,
-            accountToken=token,
-            accountAlias=alias,
-            status="open",
-            pattern=pattern,
-            score=score,
-            createdAt=created,
-            embedding=embedding,
-            evidence=[evidence],
-            recommendation=recommendation,
-        )
-        self.repository.put_case(case)
+        self.repository.update_scan(finished)
         self.repository.put_audit(
             AuditRecord(
                 auditId=str(uuid4()),
-                occurredAt=created,
-                eventType="MODEL_RECOMMENDATION_CREATED",
+                occurredAt=finished.updatedAt,
+                eventType="SCAN_SUCCEEDED",
                 actorId="system",
-                caseId=case_id,
                 scanId=scan_id,
-                attributes={"recommendationId": recommendation.recommendationId, "modelVersion": recommendation.modelVersion},
+                attributes={"accounts": len(nodes), "cases": len(case_ids), "modelVersion": analysis["modelVersion"]},
             )
         )
+        metric("CasesOpened", len(case_ids))
+        metric("ScansSucceeded", 1)
+        if analysis["scoreDrift"] is not None:
+            metric("ScoreDriftPsi", analysis["scoreDrift"], "None")
+        return finished
+
+    def fail(self, scan_id: str) -> ScanRecord:
+        scan = self._require(scan_id)
+        if scan.status in TERMINAL:
+            return scan
+        failed = scan.model_copy(update={"status": "failed", "safeError": "The scan could not be completed.", "updatedAt": utc_now()})
+        self.repository.update_scan(failed)
+        metric("ScansFailed", 1)
+        return failed
+
+    def run(self, scan_id: str, analyze: Analyzer) -> ScanRecord:
+        """Every step in one process. Used by tests and the local server; AWS runs the same steps from Step Functions."""
+        try:
+            self.prepare(scan_id)
+            self.score(scan_id, analyze)
+            return self.finalize(scan_id)
+        except Exception as error:
+            log_failure("scan_failed", scan_id, error)
+            return self.fail(scan_id)
+
+    def _require(self, scan_id: str) -> ScanRecord:
+        scan = self.repository.get_scan(scan_id)
+        if scan is None:
+            raise KeyError(scan_id)
+        return scan
+
+    def _advance(self, scan_id: str, stage: str) -> ScanRecord:
+        scan = self._require(scan_id)
+        if scan.status in TERMINAL:
+            raise ConflictError("The scan is already finished")
+        updated = scan.model_copy(update={"status": "running", "stage": stage, "updatedAt": utc_now()})
+        self.repository.update_scan(updated)
+        return updated
+
+    def _open_case(self, scan: ScanRecord, ring: dict[str, Any], model_version: str) -> str:
+        # Derived, not random: a retried or duplicated delivery finds the case it already opened.
+        case_id = str(uuid5(NAMESPACE_URL, f"trustgraph:{scan.scanId}:{'|'.join(sorted(ring['tokens']))}"))
+        created = utc_now()
+        evidence = [Evidence(evidenceId=f"evd-{case_id[:8]}-{number}", **item) for number, item in enumerate(ring["evidence"], start=1)]
+        recommendation = Recommendation(
+            recommendationId=str(uuid5(NAMESPACE_URL, f"{case_id}:{model_version}")),
+            caseId=case_id,
+            createdAt=created,
+            modelVersion=model_version,
+            score=ring["score"],
+            recommendation="review",
+            evidenceIds=[item.evidenceId for item in evidence],
+        )
+        case = CaseRecord(
+            caseId=case_id,
+            scanId=scan.scanId,
+            accountTokens=ring["tokens"],
+            accountAlias=ring["members"][0],
+            members=ring["members"],
+            status="open",
+            detection=ring["detection"],
+            pattern=ring["pattern"],
+            score=ring["score"],
+            createdAt=created,
+            embedding=ring["embedding"],
+            evidence=evidence,
+            recommendation=recommendation,
+        )
+        audit = AuditRecord(
+            auditId=str(uuid4()),
+            occurredAt=created,
+            eventType="MODEL_RECOMMENDATION_CREATED",
+            actorId="system",
+            caseId=case_id,
+            scanId=scan.scanId,
+            attributes={"recommendationId": recommendation.recommendationId, "modelVersion": model_version, "accounts": len(case.members)},
+        )
+        self.repository.create_case(case, audit)
+        return case_id

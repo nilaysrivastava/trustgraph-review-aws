@@ -8,4 +8,4 @@ region = "ap-south-1"
 capabilities = "CAPABILITY_IAM"
 confirm_changeset = true
 fail_on_empty_changeset = false
-parameter_overrides = "StageName=dev AllowedOrigin=http://localhost:3000 BedrockModelId=configure-before-use InferenceImageUri=052795572090.dkr.ecr.ap-south-1.amazonaws.com/trustgraph-inference-dev:FULL_COMMIT_SHA WebhookSecretArn=arn:aws:secretsmanager:REGION:ACCOUNT:secret:trustgraph-webhook TokenizationSecretArn=arn:aws:secretsmanager:REGION:ACCOUNT:secret:trustgraph-tokenization"
+parameter_overrides = "StageName=dev AllowedOrigin=http://localhost:3000 InferenceImageUri=ACCOUNT_ID.dkr.ecr.ap-south-1.amazonaws.com/trustgraph-inference-dev:FULL_COMMIT_SHA WebhookSecretArn=arn:aws:secretsmanager:REGION:ACCOUNT:secret:trustgraph-webhook TokenizationSecretArn=arn:aws:secretsmanager:REGION:ACCOUNT:secret:trustgraph-tokenization"

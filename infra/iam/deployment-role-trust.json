@@ -5,7 +5,7 @@
       "Sid": "TrustExactBootstrapUser",
       "Effect": "Allow",
       "Principal": {
-        "AWS": "arn:aws:iam::052795572090:user/TrustGraphDeployer"
+        "AWS": "arn:aws:iam::ACCOUNT_ID:user/TrustGraphDeployer"
       },
       "Action": "sts:AssumeRole"
     }

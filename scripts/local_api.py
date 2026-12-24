@@ -8,37 +8,37 @@ import json
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from backend.domain.models import ScanRecord
 from backend.functions.api.app import Application
 from backend.functions.health.app import handler as health_handler
 from backend.repositories.memory import InMemoryRepository
+from backend.services.scans import ScanPipeline
+from model_pipeline.analysis import analyze
+from model_pipeline.serving import RiskModel
+
+REPOSITORY = InMemoryRepository()
+MODEL = RiskModel()
 
 
-class LocalApplication(Application):
-    """Run the real scan service asynchronously so browser polling observes server state."""
+def start_scan(scan_id: str) -> None:
+    """Run the real pipeline on a thread, slowly enough for the browser to observe each stored state."""
 
-    def _dispatch(self, scan: ScanRecord, sanitized: list[dict[str, Any]]) -> ScanRecord:
-        thread = threading.Thread(target=self._process, args=(scan.scanId, sanitized), daemon=True)
-        thread.start()
-        return scan
-
-    def _process(self, scan_id: str, sanitized: list[dict[str, Any]]) -> None:
-        time.sleep(0.25)
-        scan = self.repository.get_scan(scan_id)
-        if scan is None:
-            return
-        self.repository.put_scan(scan.model_copy(update={"status": "running", "stage": "validate"}))
+    def run() -> None:
+        pipeline = ScanPipeline(REPOSITORY)
+        time.sleep(0.6)
+        pipeline.prepare(scan_id)
         time.sleep(1.0)
-        self.scans.process(scan_id, sanitized)
+        pipeline.run(scan_id, lambda events, history: analyze(MODEL, events, history))
+
+    threading.Thread(target=run, daemon=True).start()
 
 
-APPLICATION = LocalApplication(
-    InMemoryRepository(),
+APPLICATION = Application(
+    REPOSITORY,
     token_secret=b"local-browser-test-tokenization-key",
     webhook_secret=b"local-browser-test-webhook-key",
+    start_scan=start_scan,
 )
 ALLOWED_ORIGIN = "http://127.0.0.1:3100"
 
@@ -68,7 +68,9 @@ class Handler(BaseHTTPRequestHandler):
             response = health_handler({}, None)
         else:
             authorization = self.headers.get("authorization", "")
-            claims = {"sub": "local-test-reviewer"} if authorization == "Bearer test-access-token" else {}
+            # Development only: the browser's test session names its own user, which allows trying two reviewers.
+            user = authorization.removeprefix("Bearer test-access-token:")
+            claims = {"sub": user, "cognito:groups": "[analyst]"} if user and user != authorization else {}
             length = int(self.headers.get("content-length", "0"))
             body = self.rfile.read(length).decode("utf-8") if length else None
             response = APPLICATION.handle(

@@ -24,6 +24,7 @@ This project must not be submitted to the hackathon until the organizers confirm
 
 ## AI tools
 
+- Anthropic Claude Code (December 2026): assisted with the version 2 audit and rewrite of the model pipeline, storage adapters, API, infrastructure, tests, frontend changes and documentation.
 - OpenAI Codex: assisted with newly authored Phase 1 backend, synthetic model pipeline, SAM infrastructure, tests, and documentation, plus the Phase 2 Next.js analyst frontend, API contract alignment, and frontend tests in this repository. No earlier repository material was supplied or reused.
 
 ## Third-party material

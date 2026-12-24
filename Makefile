@@ -1,39 +1,45 @@
-.PHONY: backend-install backend-test backend-compile backend-lint frontend-install frontend-lint frontend-test frontend-build frontend-e2e sam-validate secret-scan check
+.PHONY: help install dev check python-check python-test frontend-check frontend-e2e infra-check train build-HealthFunction build-ApiFunction build-WorkflowFunction
 
-backend-install:
-	python3.12 -m pip install --require-hashes -r backend/requirements-dev.lock
+PYTHON ?= python3.12
 
-backend-test:
-	python3.12 -m pytest
+help:
+	@echo "make install | dev | check | frontend-e2e | train"
 
-backend-compile:
-	python3.12 -m compileall -q backend model_pipeline inference
-
-backend-lint:
-	python3.12 -m ruff format --check backend model_pipeline inference scripts
-	python3.12 -m ruff check backend model_pipeline inference scripts
-	python3.12 -m mypy
-
-frontend-install:
+install:
+	$(PYTHON) -m pip install --require-hashes -r backend/requirements-dev.lock
 	cd frontend && npm ci
 
-frontend-lint:
-	cd frontend && npm run lint && npm run typecheck
+dev: ## API on :3001 and web app on :3100, in-memory storage, any email and password
+	./scripts/dev.sh
 
-frontend-test:
-	cd frontend && npm test
+check: python-check python-test frontend-check infra-check
 
-frontend-build:
-	cd frontend && npm run build
+python-check:
+	$(PYTHON) -m ruff format --check backend model_pipeline inference scripts
+	$(PYTHON) -m ruff check backend model_pipeline inference scripts
+	$(PYTHON) -m mypy
+
+python-test:
+	$(PYTHON) -m pytest -q --cov --cov-report=term-missing:skip-covered
+
+frontend-check:
+	cd frontend && npm run lint && npm run typecheck && npm test && npm run build
 
 frontend-e2e:
 	cd frontend && npm run test:e2e
 
-sam-validate:
-	cfn-lint infra/template.yaml
+infra-check:
+	cfn-lint infra/template.yaml infra/ecr-bootstrap.yaml
 	sam validate --lint --template-file infra/template.yaml
-
-secret-scan:
 	./scripts/check-no-secrets.sh
 
-check: backend-compile backend-lint backend-test frontend-lint frontend-test frontend-build sam-validate secret-scan
+train: ## needs model_pipeline/requirements-train.txt; about four minutes
+	$(PYTHON) -m model_pipeline.train --holdouts
+
+# SAM calls these. Only runtime code and locked ARM64 wheels go into the package: about 38 MB instead of the whole repository.
+build-HealthFunction build-ApiFunction build-WorkflowFunction:
+	mkdir -p "$(ARTIFACTS_DIR)/model_pipeline"
+	cp -R backend "$(ARTIFACTS_DIR)/backend"
+	rm -rf "$(ARTIFACTS_DIR)/backend/tests"
+	cp model_pipeline/__init__.py model_pipeline/contract.py "$(ARTIFACTS_DIR)/model_pipeline/"
+	$(PYTHON) -m pip install --quiet --disable-pip-version-check --require-hashes --only-binary=:all: --platform manylinux2014_aarch64 --python-version 3.12 --implementation cp --target "$(ARTIFACTS_DIR)" -r backend/requirements.lock

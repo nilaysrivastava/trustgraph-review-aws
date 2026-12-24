@@ -3,8 +3,8 @@ import Link from "next/link";
 
 const steps = [
   { number: "01", title: "Project relationships", copy: "Tokenized shared identifiers become an account network inside the backend—not in the browser." },
-  { number: "02", title: "Surface evidence", copy: "Versioned structural inference scores each opaque account and cites deterministic evidence IDs." },
-  { number: "03", title: "Keep human authority", copy: "An authenticated reviewer records a separate flag or clear decision with a mandatory reason." },
+  { number: "02", title: "Surface evidence", copy: "A graph model scores each account, groups linked ones into a single case, and shows what the score would be without each link." },
+  { number: "03", title: "Keep human authority", copy: "A reviewer flags or clears the group with a reason. Only a different person can overturn it, and both decisions stay on record." },
 ];
 
 export default function HomePage() {
@@ -25,7 +25,7 @@ export default function HomePage() {
 
       <section className="architecture-strip"><div className="shell architecture-strip-inner"><div><p className="eyebrow">AWS-NATIVE, SERVERLESS-FIRST</p><h2>Evidence moves. Identifiers do not.</h2><p>Amplify and Cognito front an API Gateway boundary. Lambda, EventBridge, and Step Functions coordinate tokenized processing across DynamoDB, S3, and a versioned inference container. Bedrock receives bounded evidence only.</p><Link className="text-link" href="/architecture">Inspect the architecture <ArrowRight size={15} aria-hidden="true" /></Link></div><div className="service-stack" aria-label="AWS service responsibilities"><span><ShieldCheck /> Cognito identity</span><span><Network /> Step Functions workflow</span><span><BrainCircuit /> Versioned inference</span><span><Scale /> Separate human decision</span></div></div></section>
 
-      <section className="section shell boundary-panel"><div><p className="eyebrow">DEMONSTRATION BOUNDARY</p><h2>Useful because it is explicit about what it cannot prove.</h2></div><p>The bundled evaluation uses deterministic synthetic components. Perfect toy-set results do not transfer to real customers. No deployment, payment-provider partnership, formal compliance certification, or production-accuracy claim is implied.</p></section>
+      <section className="section shell boundary-panel"><div><p className="eyebrow">DEMONSTRATION BOUNDARY</p><h2>Useful because it is explicit about what it cannot prove.</h2></div><p>Every account here is synthetic. Results compare methods on generated data and do not transfer to real customers. No deployment, payment-provider partnership, formal compliance certification, or production-accuracy claim is implied.</p></section>
     </main>
   );
 }

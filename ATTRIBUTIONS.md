@@ -16,11 +16,12 @@ This repository does not contain imported images, fonts, logos, testimonials, da
 - Playwright and axe-core for Playwright — used for deterministic browser and accessibility tests. The locally downloaded Playwright Chromium binary is a development tool and is not committed as an application asset.
 - Node type packages — development-only type declarations.
 
-Exact versions and the complete transitive dependency graph are recorded in `frontend/package-lock.json`. Each package remains under its upstream licence. ESLint remains on the latest compatible 9.x line because the installed Next.js React lint plugin is not yet compatible with ESLint 10; the lock audits with no known npm advisory.
+Exact versions and the complete transitive dependency graph are recorded in `frontend/package-lock.json`. Each package remains under its upstream licence. ESLint remains on 9.x until the Next.js lint plugin supports 10.
 
 ## Backend and infrastructure dependencies
 
-- boto3, botocore, Pydantic, pytest, Ruff, mypy, PyYAML, pip-tools, and pip-audit under their respective upstream licences. Production and development resolution is hash-locked in `backend/requirements.lock` and `backend/requirements-dev.lock`.
+- PyTorch and scikit-learn (BSD-3-Clause), for offline training only.
+- boto3, botocore, Pydantic, NumPy, pytest, Hypothesis, moto, Ruff, mypy, PyYAML, uv, and pip-audit under their respective upstream licences. Production and development resolution is hash-locked in `backend/requirements.lock` and `backend/requirements-dev.lock`.
 - AWS Lambda Python 3.12 public base image, pinned by digest in the inference Dockerfile.
 - AWS SAM CLI, cfn-lint, Gitleaks, npm audit, and pip-audit are validation tools; they are not shipped in the application runtime.
 

@@ -1,115 +1,129 @@
-from pathlib import Path
+from __future__ import annotations
 
+import json
+import re
+import shutil
+import subprocess
+from typing import Any
+
+import pytest
 import yaml
 
+from backend.functions.api.app import Application
+from backend.repositories.memory import InMemoryRepository
+from backend.tests.conftest import ROOT, SamLoader, load_template
 
-class SamLoader(yaml.SafeLoader):
-    pass
-
-
-SamLoader.add_multi_constructor(
-    "!",
-    lambda loader, suffix, node: loader.construct_scalar(node)
-    if isinstance(node, yaml.ScalarNode)
-    else loader.construct_sequence(node)
-    if isinstance(node, yaml.SequenceNode)
-    else loader.construct_mapping(node),
-)
+RESOURCES: dict[str, Any] = load_template()["Resources"]
 
 
-def test_sam_security_and_resources() -> None:
-    path = Path(__file__).parents[2] / "infra" / "template.yaml"
-    text = path.read_text()
-    template = yaml.load(text, Loader=SamLoader)
-    resources = template["Resources"]
-    assert resources["HttpApi"]["Properties"]["Auth"]["DefaultAuthorizer"] == "CognitoAuthorizer"
-    assert resources["ApplicationTable"]["Properties"]["PointInTimeRecoverySpecification"]["PointInTimeRecoveryEnabled"] is True
-    assert resources["ApplicationTable"]["Properties"]["TimeToLiveSpecification"]["Enabled"] is True
-    assert len(resources["ApplicationTable"]["Properties"]["GlobalSecondaryIndexes"]) == 2
-    block = resources["ArtifactBucket"]["Properties"]["PublicAccessBlockConfiguration"]
-    assert all(block.values())
-    assert resources["ArtifactBucket"]["Properties"]["BucketEncryption"]["ServerSideEncryptionConfiguration"]
-    assert resources["ArtifactBucket"]["Properties"]["VersioningConfiguration"]["Status"] == "Enabled"
-    assert resources["ApplicationTable"]["Properties"]["SSESpecification"]["SSEEnabled"] is True
-    assert resources["ScanStateMachine"]["Properties"]["Type"] == "EXPRESS"
-    assert resources["ApiFunction"]["Properties"]["Events"]["Webhook"]["Properties"]["Auth"]["Authorizer"] == "NONE"
-    assert 'Action: "*"' not in text and 'Resource: "*"' not in text
-    assert "WebhookSecretArn" in template["Parameters"] and "TokenizationSecretArn" in template["Parameters"]
-    assert all("RetentionInDays" in value.get("Properties", {}) for key, value in resources.items() if key.endswith("LogGroup"))
-    cors = resources["HttpApi"]["Properties"]["CorsConfiguration"]
-    assert cors["AllowOrigins"] == ["AllowedOrigin"]
-    assert "x-idempotency-key" in cors["AllowHeaders"]
-    events = resources["ApiFunction"]["Properties"]["Events"]
-    assert events["Webhook"]["Properties"]["Auth"]["Authorizer"] == "NONE"
-    assert all(event["Properties"].get("Auth", {}).get("Authorizer") != "NONE" for name, event in events.items() if name != "Webhook")
-    assert "ArtifactBucketPolicy" in resources
-    assert resources["ArtifactBucket"]["DeletionPolicy"] == "Retain"
-    assert resources["ApplicationTable"]["DeletionPolicy"] == "Retain"
-    assert resources["ApiErrorsAlarm"]["Type"] == "AWS::CloudWatch::Alarm"
-    assert resources["WorkflowFailuresAlarm"]["Type"] == "AWS::CloudWatch::Alarm"
-    assert template["Parameters"]["InferenceImageUri"]["AllowedPattern"].endswith(":[0-9a-f]{40}$")
-    assert resources["InferenceFunction"]["Properties"]["ImageUri"] == "InferenceImageUri"
-    repository = (Path(__file__).parents[1] / "repositories" / "aws.py").read_text()
-    assert ".scan(" not in repository
-    assert repository.count('"expiresAt"') == 2
-    assert repository.count('ConditionExpression="attribute_not_exists(PK)"') >= 3
+def properties(name: str) -> dict[str, Any]:
+    result: dict[str, Any] = RESOURCES[name]["Properties"]
+    return result
 
 
-def test_ecr_has_one_cloudformation_owner_and_immutable_image_input() -> None:
-    root = Path(__file__).parents[2]
-    full = yaml.load((root / "infra" / "template.yaml").read_text(), Loader=SamLoader)
-    bootstrap = yaml.load((root / "infra" / "ecr-bootstrap.yaml").read_text(), Loader=SamLoader)
-    full_repositories = {key: value for key, value in full["Resources"].items() if value["Type"] == "AWS::ECR::Repository"}
-    assert set(full_repositories) == {"InferenceRepository"}
-    assert set(bootstrap["Resources"]) == {
-        "InferenceRepository",
-        "DeploymentArtifactsBucket",
-        "DeploymentArtifactsBucketPolicy",
+def handler_routes() -> set[tuple[str, str]]:
+    application = Application(InMemoryRepository(), token_secret=b"", webhook_secret=b"", start_scan=lambda _: None)
+    names = {"case_id": "caseId", "scan_id": "scanId"}
+    routes = {
+        (method, re.sub(r"\(\?P<(\w+)>[^)]*\)", lambda m: f"{{{names[m[1]]}}}", pattern.pattern))
+        for method, pattern, *_ in application.routes
     }
-    assert bootstrap["Resources"]["InferenceRepository"] == full_repositories["InferenceRepository"]
-    assert bootstrap["Resources"]["DeploymentArtifactsBucket"] == full["Resources"]["DeploymentArtifactsBucket"]
-    assert bootstrap["Resources"]["DeploymentArtifactsBucketPolicy"] == full["Resources"]["DeploymentArtifactsBucketPolicy"]
-    deployment = (root / "docs" / "DEPLOYMENT.md").read_text()
-    assert "infra/ecr-bootstrap.yaml" in deployment
-    assert "do not call `ecr create-repository`" in deployment.lower()
-    assert "`--resolve-image-repos`" in deployment
-    assert "single CloudFormation owner" in deployment
+    return routes | {("POST", "/v1/webhooks/payments"), ("GET", "/health")}
 
 
-def test_amplify_monorepo_build_and_output_mapping() -> None:
-    root = Path(__file__).parents[2]
-    amplify = yaml.safe_load((root / "amplify.yml").read_text())
-    application = amplify["applications"][0]
-    assert application["appRoot"] == "frontend"
-    assert "npm ci" in application["frontend"]["phases"]["preBuild"]["commands"]
-    assert application["frontend"]["artifacts"]["baseDirectory"] == ".next"
-    script = (root / "scripts" / "stack_outputs.sh").read_text()
-    for output, environment in {
-        "ApiUrl": "NEXT_PUBLIC_API_URL",
-        "AwsRegion": "NEXT_PUBLIC_AWS_REGION",
-        "UserPoolId": "NEXT_PUBLIC_COGNITO_USER_POOL_ID",
-        "UserPoolClientId": "NEXT_PUBLIC_COGNITO_USER_POOL_CLIENT_ID",
-    }.items():
-        assert output in script and environment in script
-
-
-def test_openapi_documents_every_handler_route_and_security_boundary() -> None:
-    path = Path(__file__).parents[2] / "docs" / "openapi.yaml"
-    document = yaml.safe_load(path.read_text())
-    assert document["openapi"] == "3.1.0"
-    expected = {
-        "/health",
-        "/v1/scans",
-        "/v1/scans/{scanId}",
-        "/v1/webhooks/razorpay",
-        "/v1/cases",
-        "/v1/cases/{caseId}",
-        "/v1/cases/{caseId}/decision",
-        "/v1/cases/{caseId}/chat",
-        "/v1/audit",
-        "/v1/metrics",
+def test_handler_template_and_openapi_agree_on_every_route() -> None:
+    template = {
+        (event["Properties"]["Method"], event["Properties"]["Path"])
+        for name in ("ApiFunction", "HealthFunction")
+        for event in properties(name)["Events"].values()
     }
-    assert set(document["paths"]) == expected
-    assert document["paths"]["/health"]["get"]["security"] == []
-    assert document["paths"]["/v1/webhooks/razorpay"]["post"]["security"] == []
-    assert document["security"] == [{"cognitoJwt": []}]
+    document = yaml.safe_load((ROOT / "docs" / "openapi.yaml").read_text())
+    openapi = {(method.upper(), path) for path, item in document["paths"].items() for method in item if method in {"get", "post"}}
+    assert handler_routes() == template == openapi
+
+
+def test_only_health_and_the_signed_webhook_are_public() -> None:
+    assert properties("HttpApi")["Auth"]["DefaultAuthorizer"] == "CognitoAuthorizer"
+    events = {**properties("ApiFunction")["Events"], **properties("HealthFunction")["Events"]}
+    assert {name for name, event in events.items() if "Auth" in event["Properties"]} == {"Webhook", "Health"}
+    assert properties("HttpApi")["CorsConfiguration"]["AllowOrigins"] == ["AllowedOrigin"]
+    assert properties("HttpApi")["DefaultRouteSettings"]["ThrottlingRateLimit"] > 0
+
+
+def test_strangers_cannot_sign_themselves_up() -> None:
+    assert properties("UserPool")["AdminCreateUserConfig"]["AllowAdminCreateUserOnly"] is True
+    assert {properties("AnalystGroup")["GroupName"], properties("AuditorGroup")["GroupName"]} == {"analyst", "auditor"}
+
+
+def test_data_policy_is_least_privilege_and_audit_is_append_only() -> None:
+    statements = properties("DataAccessPolicy")["PolicyDocument"]["Statement"]
+    allowed = {action for item in statements if item["Effect"] == "Allow" for action in item["Action"]}
+    assert not allowed & {"dynamodb:Scan", "dynamodb:DeleteItem", "dynamodb:*", "s3:*", "s3:DeleteObject"}
+    deny = next(item for item in statements if item["Effect"] == "Deny")
+    assert {"dynamodb:UpdateItem", "dynamodb:DeleteItem"} <= set(deny["Action"])
+    assert deny["Condition"]["ForAnyValue:StringLike"]["dynamodb:LeadingKeys"] == ["AUDIT#*"]
+    text = (ROOT / "infra" / "template.yaml").read_text()
+    assert 'Resource: "*"' not in text and "CrudPolicy" not in text
+
+
+def test_workflow_passes_only_ids_retries_and_records_failure() -> None:
+    states = properties("ScanStateMachine")["Definition"]["States"]
+    tasks = {name: state for name, state in states.items() if state["Type"] == "Task"}
+    assert set(tasks) == {"Prepare", "Score", "Finalize", "RecordFailure"}
+    for name, state in tasks.items():
+        assert set(state["Parameters"]["Payload"]) <= {"scanId.$", "step"}
+        assert state["Retry"][0] == {"ErrorEquals": ["ConflictError"], "MaxAttempts": 0}
+        assert name == "RecordFailure" or state["Catch"][0]["Next"] == "RecordFailure"
+    target = properties("ScanRequestedRule")["Targets"][0]
+    assert target["DeadLetterConfig"] and target["RetryPolicy"]
+
+
+def test_data_stores_are_encrypted_private_recoverable_and_retained() -> None:
+    table, bucket = properties("ApplicationTable"), properties("ArtifactBucket")
+    assert table["PointInTimeRecoverySpecification"]["PointInTimeRecoveryEnabled"] is True
+    assert table["SSESpecification"]["SSEEnabled"] is True and table["TimeToLiveSpecification"]["AttributeName"] == "expiresAt"
+    assert all(bucket["PublicAccessBlockConfiguration"].values())
+    assert {RESOURCES[name]["DeletionPolicy"] for name in ("ApplicationTable", "ArtifactBucket")} == {"Retain"}
+    # Payment documents expire. The aliased graph shown next to a case does not.
+    expiring = {rule["Prefix"] for rule in bucket["LifecycleConfiguration"]["Rules"]}
+    assert expiring == {"scans/input/", "scans/window/", "scans/analysis/"}
+
+
+def test_every_function_has_bounded_log_retention() -> None:
+    groups = [value["Properties"] for value in RESOURCES.values() if value["Type"] == "AWS::Logs::LogGroup"]
+    assert len(groups) == 5 and all(group["RetentionInDays"] <= 30 for group in groups)
+
+
+def test_bootstrap_and_full_stack_define_shared_resources_identically() -> None:
+    bootstrap = yaml.load((ROOT / "infra" / "ecr-bootstrap.yaml").read_text(), Loader=SamLoader)["Resources"]
+    assert set(bootstrap) == {"InferenceRepository", "DeploymentArtifactsBucket", "DeploymentArtifactsBucketPolicy"}
+    assert all(bootstrap[name] == RESOURCES[name] for name in bootstrap)
+
+
+def test_repository_contains_no_aws_account_number() -> None:
+    for path in [*(ROOT / "infra").rglob("*.*"), ROOT / "samconfig.toml.example"]:
+        assert not re.search(r"\b\d{12}\b", path.read_text()), path
+
+
+@pytest.mark.skipif(not shutil.which("make"), reason="make is not installed")
+def test_lambda_package_contains_its_dependencies(tmp_path: Any) -> None:
+    """SAM's default build found no requirements.txt and shipped the repository without pydantic."""
+    command = ["make", "--dry-run", "build-ApiFunction", f"ARTIFACTS_DIR={tmp_path}"]
+    recipe = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, check=True).stdout
+    assert "backend/requirements.lock" in recipe and "manylinux2014_aarch64" in recipe
+    locked = (ROOT / "backend" / "requirements.lock").read_text()
+    assert "pydantic==" in locked and "boto3==" in locked and "numpy==" not in locked
+    for name in ("HealthFunction", "ApiFunction", "WorkflowFunction"):
+        assert RESOURCES[name]["Metadata"]["BuildMethod"] == "makefile"
+
+
+def test_sample_data_matches_the_copy_served_to_browsers() -> None:
+    copies = [ROOT / "sample-data" / "synthetic-payments.json", ROOT / "frontend" / "public" / "synthetic-payments.json"]
+    assert json.loads(copies[0].read_text()) == json.loads(copies[1].read_text())
+
+
+def test_model_card_matches_the_shipped_model() -> None:
+    from model_pipeline.bundle import load_bundle
+    from scripts.model_card import render
+
+    assert (ROOT / "MODEL_CARD.md").read_text() == render(load_bundle().metadata), "run: python -m scripts.model_card"

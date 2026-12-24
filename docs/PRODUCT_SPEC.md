@@ -22,10 +22,10 @@ A risk analyst reviewing system-generated cases.
 2. Start a scan using bundled synthetic events or a validated JSON upload.
 3. Observe asynchronous processing status.
 4. Inspect a server-produced network and risk cases.
-5. Review deterministic evidence and similar resolved precedents.
+5. Review measured evidence and similar resolved precedents.
 6. Ask an evidence-bounded assistant a question.
 7. Record a human flag/clear decision with a mandatory reason.
-8. Verify separate recommendation and decision records in the audit view.
+8. Verify separate recommendation and decision records in the audit view, including decisions overturned by a second reviewer.
 
 ## Required screens
 

@@ -18,5 +18,20 @@ exclude = ["backend/tests", "model_pipeline/tests"]
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["boto3.*", "botocore.*", "yaml.*"]
+module = ["boto3.*", "botocore.*", "yaml.*", "sklearn.*"]
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# Training extras are optional; CI type-checks without torch installed.
+module = ["torch.*", "model_pipeline.train"]
+ignore_missing_imports = true
+disallow_subclassing_any = false
+warn_return_any = false
+
+[tool.coverage.run]
+source = ["backend", "model_pipeline", "inference"]
+omit = ["*/tests/*", "model_pipeline/train.py"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 90

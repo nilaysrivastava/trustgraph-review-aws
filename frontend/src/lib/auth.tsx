@@ -19,6 +19,8 @@ type AuthStatus = "loading" | "authenticated" | "anonymous" | "configuration_err
 type AuthContextValue = {
   status: AuthStatus;
   username?: string;
+  /** The identity the API records as reviewer. */
+  userId?: string;
   error?: string;
   signIn: (username: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
@@ -47,6 +49,7 @@ function configureAmplify(): void {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AuthStatus>("loading");
   const [username, setUsername] = useState<string>();
+  const [userId, setUserId] = useState<string>();
   const [error, setError] = useState<string>();
 
   useEffect(() => {
@@ -57,6 +60,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           const saved = window.localStorage.getItem("trustgraph-test-session");
           if (current) {
             setUsername(saved ?? undefined);
+            setUserId(saved ?? undefined);
             setStatus(saved ? "authenticated" : "anonymous");
           }
           return;
@@ -66,6 +70,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         await fetchAuthSession({ forceRefresh: false });
         if (current) {
           setUsername(user.username);
+          setUserId(user.userId);
           setStatus("authenticated");
         }
       } catch (cause) {
@@ -90,6 +95,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!user || !password) throw new Error("Enter an email and password.");
       window.localStorage.setItem("trustgraph-test-session", user);
       setUsername(user);
+      setUserId(user);
       setStatus("authenticated");
       return;
     }
@@ -97,6 +103,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const result = await amplifySignIn({ username: user, password });
     if (!result.isSignedIn) throw new Error(`Additional sign-in step required: ${result.nextStep.signInStep}.`);
     setUsername(user);
+    setUserId((await getCurrentUser()).userId);
     setStatus("authenticated");
   }, []);
 
@@ -104,6 +111,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (isTestAuthMode()) window.localStorage.removeItem("trustgraph-test-session");
     else await amplifySignOut();
     setUsername(undefined);
+    setUserId(undefined);
     setStatus("anonymous");
   }, []);
 
@@ -120,15 +128,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const getAccessToken = useCallback(async () => {
-    if (isTestAuthMode()) return status === "authenticated" ? "test-access-token" : undefined;
+    if (isTestAuthMode()) return status === "authenticated" ? `test-access-token:${username}` : undefined;
     if (status !== "authenticated") return undefined;
     const session = await fetchAuthSession();
     return session.tokens?.accessToken.toString();
-  }, [status]);
+  }, [status, username]);
 
   const value = useMemo(
-    () => ({ status, username, error, signIn, signOut, requestPasswordReset, confirmPasswordReset, getAccessToken }),
-    [status, username, error, signIn, signOut, requestPasswordReset, confirmPasswordReset, getAccessToken],
+    () => ({ status, username, userId, error, signIn, signOut, requestPasswordReset, confirmPasswordReset, getAccessToken }),
+    [status, username, userId, error, signIn, signOut, requestPasswordReset, confirmPasswordReset, getAccessToken],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

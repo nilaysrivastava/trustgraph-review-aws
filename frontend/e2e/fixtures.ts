@@ -3,9 +3,8 @@ import type { Page, Route } from "@playwright/test";
 export const node = {
   id: "account-01",
   score: 0.84,
-  pattern: "shared_device",
-  evidenceIds: ["evidence-01"],
   status: "high_risk",
+  caseId: "case-00000001",
 };
 
 export const scan = {
@@ -14,34 +13,36 @@ export const scan = {
   createdAt: "2026-09-18T08:00:00Z",
   updatedAt: "2026-09-18T08:01:00Z",
   source: "synthetic-demo",
-  stage: "finalize scan",
+  stage: "done",
   safeError: null,
-  nodes: [node, { id: "account-02", score: 0.18, pattern: "normal", evidenceIds: [], status: "normal" }],
+  nodes: [node, { id: "account-02", score: 0.18, status: "normal", caseId: null }],
   edges: [{ source: "account-01", target: "account-02", weight: 2, sharedTypes: ["device"] }],
-  evidenceIds: ["evidence-01"],
+  linksOmitted: 0,
+  caseIds: ["case-00000001"],
 };
 
 export const caseRecord = {
   caseId: "case-00000001",
   scanId: scan.scanId,
   accountAlias: node.id,
+  members: [node.id, "account-03"],
   status: "open",
-  pattern: "shared_device",
+  detection: "known_pattern",
+  pattern: "device_ring",
   score: 0.84,
   createdAt: "2026-09-18T08:01:00Z",
   version: 0,
   evidence: [{
     evidenceId: "evidence-01",
     claim: "This account shares a tokenized device with another account.",
-    sourceType: "graph_projection",
-    sourceRef: scan.scanId,
+    sourceType: "shared_identifier",
     attributes: { degree: 3, sharedType: "device" },
   }],
   recommendation: {
     recommendationId: "recommendation-01",
     caseId: "case-00000001",
     createdAt: "2026-09-18T08:01:00Z",
-    modelVersion: "structural-risk-v1",
+    modelVersion: "relational-sage-v2",
     score: 0.84,
     recommendation: "review",
     evidenceIds: ["evidence-01"],
@@ -56,7 +57,7 @@ export const caseDetail = {
     similarity: 0.77,
     decision: "clear",
     reason: "Independent review found an explained shared device.",
-    provenance: { source: "resolved_case_embedding", modelVersion: "structural-risk-v1" },
+    provenance: { source: "resolved_case_embedding", modelVersion: "relational-sage-v2" },
   }],
 };
 
@@ -64,7 +65,7 @@ export const metrics = {
   scans: { total: 3, byStatus: { succeeded: 2, running: 1, failed: 0 } },
   cases: { total: 1, byStatus: { open: 1 } },
   decisions: { total: 0, byValue: {} },
-  recentScans: [{ scanId: scan.scanId, status: "succeeded", stage: "finalize scan", createdAt: scan.createdAt, updatedAt: scan.updatedAt }],
+  recentScans: [{ scanId: scan.scanId, status: "succeeded", stage: "done", createdAt: scan.createdAt, updatedAt: scan.updatedAt }],
   recentCases: [{ caseId: caseRecord.caseId, status: "open", pattern: caseRecord.pattern, score: caseRecord.score, createdAt: caseRecord.createdAt }],
 };
 

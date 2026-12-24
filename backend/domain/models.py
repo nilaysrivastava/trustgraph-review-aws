@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-from datetime import datetime
 from enum import Enum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class StrictModel(BaseModel):
@@ -13,7 +12,7 @@ class StrictModel(BaseModel):
 
 class PaymentEvent(StrictModel):
     eventId: str = Field(min_length=1, max_length=128)
-    occurredAt: datetime
+    occurredAt: AwareDatetime
     accountAlias: str = Field(min_length=1, max_length=256)
     amountPaise: int = Field(ge=0, le=1_000_000_000)
     currency: Literal["INR"]
@@ -29,6 +28,12 @@ class PaymentEvent(StrictModel):
 class ScanRequest(StrictModel):
     source: str = Field(min_length=1, max_length=64)
     events: list[PaymentEvent] = Field(min_length=1, max_length=500)
+
+    @model_validator(mode="after")
+    def event_ids_unique(self) -> ScanRequest:
+        if len({event.eventId for event in self.events}) != len(self.events):
+            raise ValueError("eventId values must be unique within one request")
+        return self
 
 
 class DecisionValue(str, Enum):
@@ -57,7 +62,6 @@ class Evidence(StrictModel):
     evidenceId: str
     claim: str
     sourceType: str
-    sourceRef: str
     attributes: dict[str, str | int | float | bool] = Field(max_length=12)
 
 
@@ -84,9 +88,11 @@ class Decision(StrictModel):
 class CaseRecord(StrictModel):
     caseId: str
     scanId: str
-    accountToken: str
+    accountTokens: list[str] = Field(min_length=1)
     accountAlias: str
+    members: list[str] = Field(min_length=1)
     status: Literal["open", "resolved"]
+    detection: Literal["known_pattern", "novel_structure"]
     pattern: str
     score: float
     createdAt: str
@@ -103,12 +109,12 @@ class ScanRecord(StrictModel):
     createdAt: str
     updatedAt: str
     source: str
-    objectKey: str | None = None
     stage: str
     safeError: str | None = None
     nodes: list[dict[str, Any]] = Field(default_factory=list)
     edges: list[dict[str, Any]] = Field(default_factory=list)
-    evidenceIds: list[str] = Field(default_factory=list)
+    linksOmitted: int = 0
+    caseIds: list[str] = Field(default_factory=list)
 
 
 class AuditRecord(StrictModel):
@@ -119,6 +125,23 @@ class AuditRecord(StrictModel):
     caseId: str | None = None
     scanId: str | None = None
     attributes: dict[str, str | int | float | bool] = Field(default_factory=dict)
+
+
+class CaseFilter(StrictModel):
+    status: Literal["open", "resolved"] | None = None
+    pattern: str | None = Field(default=None, max_length=64)
+    scoreBand: Literal["low", "medium", "high"] | None = None
+    dateFrom: str | None = None
+    dateTo: str | None = None
+    search: str | None = Field(default=None, max_length=128)
+
+
+class AuditFilter(StrictModel):
+    caseId: str | None = Field(default=None, max_length=128)
+    actorId: str | None = Field(default=None, max_length=128)
+    eventType: str | None = Field(default=None, max_length=64)
+    dateFrom: str | None = None
+    dateTo: str | None = None
 
 
 class ErrorBody(StrictModel):

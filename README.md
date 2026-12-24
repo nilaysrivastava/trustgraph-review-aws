@@ -1,54 +1,57 @@
 # TrustGraph Review
 
-TrustGraph Review is an original, synthetic-only human-in-the-loop demonstration for investigating structural signals in payment-event networks. It validates and HMAC-tokenizes identifiers, projects shared tokenized identifiers into an account graph, loads a versioned structural-risk artifact, creates evidence-backed review cases, and keeps the model recommendation separate from the authenticated analyst’s decision.
+Finds groups of payment accounts that may be working together, explains why, and leaves the decision to a person.
 
-It is not a production fraud detector, payment-provider integration, deployed AWS service, accuracy claim about real people, formal compliance claim, or automatic adverse-action system.
+One account rarely looks suspicious. Six accounts using the same phone number and email do. But families, offices and corner shops
+share things too, so the hard part is telling them apart.
 
-## Eligibility and disclosure
+**Status:** complete local application and AWS template. All data is synthetic. Not deployed.
 
-This repository was built from fresh scaffolding and contains no code, data, assets, prose, outputs, metrics, model files, or Git history imported from Abuse-Ring Sentinel or another earlier repository. The event rulebook warning still applies: a project in the same problem space may require written organizer confirmation. None has been provided or claimed. See [DISCLOSURE.md](DISCLOSURE.md).
-
-## What is implemented
-
-- A responsive Next.js analyst interface for authentication, API-backed metrics, scans, graph inspection, case review, bounded chat, human decisions, audit, and architecture.
-- A strict Python 3.12 domain/service/repository backend with the routes in [docs/openapi.yaml](docs/openapi.yaml).
-- A deterministic generator for normal, cycle, fan-out, dense-collusion, and shared-device components using reserved identifiers only.
-- An ordered 11-feature contract, held-out component splits, training-only normalization, validation-only threshold selection, a tabular baseline, and a GraphSAGE-style mean-neighbor structural model.
-- A versioned, load-only online bundle and offline/online tensor-parity tests.
-- A SAM target architecture containing HTTP API, Cognito, DynamoDB, encrypted S3, EventBridge, Express Step Functions, zip Lambdas, an ARM64 inference image, Bedrock access, retained logs, metrics, and alarms.
-- A deterministic local HTTP adapter used by the unmocked Playwright release flow. It uses the real application services with an in-memory repository and a clearly non-production authentication seam.
-
-The local release flow proves application behavior, not AWS runtime behavior. API Gateway authorization, IAM enforcement, EventBridge delivery, Step Functions execution, DynamoDB/S3 semantics, Bedrock access, alarms, latency, and cost remain unexecuted until a controlled deployment.
-
-## Local development
-
-Prerequisites: Node.js 22.13 or newer, Python 3.12, Docker, AWS CLI v2, and AWS SAM CLI.
+## Try it
 
 ```bash
-python3.12 -m pip install --require-hashes -r backend/requirements-dev.lock
-cd frontend && npm ci
+make install && make dev    # Python 3.12, Node 22.13+
 ```
 
-The application accepts only public browser configuration from `.env.example`; secrets stay in backend configuration. Full setup, local servers, and the test-auth boundary are documented in [docs/LOCAL_DEVELOPMENT.md](docs/LOCAL_DEVELOPMENT.md).
+Open http://127.0.0.1:3100, sign in with any email, and scan the bundled batch. The [three-minute demo](docs/DEMO_SCRIPT.md) shows what to
+look at.
 
-## Verification
+## How it works
 
-```bash
-python3.12 -m ruff format --check backend model_pipeline inference scripts
-python3.12 -m ruff check backend model_pipeline inference scripts
-python3.12 -m mypy
-python3.12 -m pytest -q
-cd frontend && npm run lint && npm run typecheck && npm test && npm run build && npm run test:e2e
-sam validate --lint --template-file infra/template.yaml
-cfn-lint infra/template.yaml
-./scripts/check-no-secrets.sh
-docker build --platform linux/arm64 -f inference/Dockerfile -t trustgraph-inference:rc .
-```
+1. A batch of payments arrives from an analyst or a signed webhook. Identifiers become keyed tokens before anything is stored.
+2. Accounts are linked through the tokens they share, including tokens seen in the last 30 days.
+3. A graph neural network scores each account. A second detector looks for sharing that no legitimate account shows.
+4. Linked suspicious accounts become **one case**, with evidence such as "hiding card links lowers the score from 95% to 12%".
+5. A person flags or clears it with a reason. Only someone else can overturn that, and both decisions stay in the audit trail.
 
-The current measured outcomes, exact commands, limitations, and unexecuted AWS-only checks are in [TEST_REPORT.md](TEST_REPORT.md) and [RELEASE_READINESS.md](RELEASE_READINESS.md). Synthetic model results are in [MODEL_CARD.md](MODEL_CARD.md); perfect toy-set scores are explicitly not production accuracy.
+## Results on synthetic test data
 
-## Deployment boundary
+| | |
+|---|---:|
+| Fraud rings found | 81% |
+| Accounts in cases that were fraud | 78% |
+| Honest accounts pulled into a case | 1.7% |
+| PR-AUC with the graph / without it | 0.81 / 0.29 |
 
-No deployment has been performed. [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) lists the explicit inputs and cost-bearing resources for a future controlled deployment. `scripts/stack_outputs.sh` exports only public frontend settings; `scripts/deployed_smoke.sh` verifies a deployed flow; and `scripts/teardown_stack.sh` requires an exact stack name twice before deletion. Retained DynamoDB and S3 data require separate, deliberate cleanup.
+Boosted trees given the same neighbour information score 0.82, a statistical tie. A repeat on 80 newly
+generated worlds (seeds 700000 to 700079) found 84% of rings at 73% precision, with 2.2% of honest accounts pulled in.
 
-Do not commit `.env` files, credentials, local SAM output, browser artifacts, caches, or private keys.
+Full numbers, fraud types never seen in training, and limits: [model card](MODEL_CARD.md).
+
+## Engineering
+
+- **Backend:** Python 3.12, Pydantic, strict mypy. In-memory and DynamoDB/S3 storage pass the same contract tests.
+- **Model:** relational GraphSAGE trained in PyTorch, served in numpy with a parity test.
+- **AWS (SAM):** API Gateway, Lambda, Cognito roles, EventBridge with dead letters, Step Functions, DynamoDB transactions, S3, Bedrock.
+- **Frontend:** Next.js, TypeScript, runtime schema checks, automated accessibility checks.
+- **Reliability:** every step can be retried or delivered twice without duplicate cases.
+
+| Read | For |
+|---|---|
+| [Architecture](docs/ARCHITECTURE.md) | Data flow, table design, what has and has not been verified |
+| [Decisions](docs/DECISIONS.md) | Why each choice was made, and known limits |
+| [Security](SECURITY.md) | Threats, controls, and the test behind each |
+| [API](docs/openapi.yaml) | OpenAPI 3.1 |
+| [Development](docs/LOCAL_DEVELOPMENT.md) · [Deployment](docs/DEPLOYMENT.md) | Commands |
+
+Built with AI coding tools; see [DISCLOSURE.md](DISCLOSURE.md).

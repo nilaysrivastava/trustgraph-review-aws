@@ -1,33 +1,95 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import hashlib
 import json
 import os
+import re
 import time
+from collections.abc import Callable
 from datetime import date, datetime
 from typing import Any
 from uuid import uuid4
 
-from botocore.config import Config
 from pydantic import ValidationError
 
-from backend.domain.auth import AuthenticationError, reviewer_identity
-from backend.domain.models import CaseRecord, ChatRequest, DecisionRequest, ScanRecord, ScanRequest
-from backend.repositories.aws import AwsRepository
-from backend.repositories.base import ConflictError, Repository
-from backend.repositories.memory import InMemoryRepository
+from backend.domain.auth import ANALYST, AUDITOR, AuthenticationError, PermissionDenied, Principal, principal
+from backend.domain.models import AuditFilter, CaseFilter, CaseRecord, ChatRequest, DecisionRequest, ScanRecord, ScanRequest
+from backend.repositories.base import Claim, ConflictError, Repository
 from backend.services.cases import decide
-from backend.services.chat import answer
+from backend.services.chat import ConverseClient, answer
 from backend.services.metrics import operational_metrics
 from backend.services.precedents import precedents
-from backend.services.scans import ScanService
-from backend.services.webhooks import WebhookError, verify_and_claim
+from backend.services.scans import ScanPipeline
+from backend.services.webhooks import WebhookError, verify
 from backend.shared.http import error_response, json_response
-from backend.shared.logging import log
+from backend.shared.logging import log, log_failure, metric
 
-MAX_BODY_BYTES = 256 * 1024
+MAX_BODY_BYTES = 512 * 1024
 MAX_PAGE_SIZE = 100
+UNCONFIRMED_CLAIM_SECONDS = 60
+CLAIM_SECONDS = 86_400
+
+
+class NotFound(LookupError):
+    pass
+
+
+class IdempotencyMismatch(ValueError):
+    pass
+
+
+class ScanNotStarted(RuntimeError):
+    pass
+
+
+class Request:
+    def __init__(self, event: dict[str, Any]) -> None:
+        context = event.get("requestContext", {})
+        self.event = event
+        self.method = str(context.get("http", {}).get("method", "GET"))
+        # A named API Gateway stage appears in rawPath ("/dev/v1/scans"); "$default" does not.
+        stage = context.get("stage", "$default")
+        path = str(event.get("rawPath", "/"))
+        self.path = path.removeprefix(f"/{stage}") if path.startswith(f"/{stage}/") else path
+        self.headers = {key.lower(): value for key, value in (event.get("headers") or {}).items()}
+        self.query: dict[str, str] = event.get("queryStringParameters") or {}
+        candidate = self.headers.get("x-request-id", "")
+        self.request_id = candidate if re.fullmatch(r"[\w.-]{1,128}", candidate) else str(uuid4())
+
+    def body(self) -> bytes:
+        raw = self.event.get("body") or ""
+        try:
+            encoded = base64.b64decode(raw, validate=True) if self.event.get("isBase64Encoded") else raw.encode()
+        except binascii.Error as error:
+            raise ValueError("Request body is not valid base64") from error
+        if len(encoded) > MAX_BODY_BYTES:
+            raise ValueError(f"Request body exceeds {MAX_BODY_BYTES} bytes")
+        return bytes(encoded)
+
+    def limit(self) -> int:
+        value = self.query.get("limit", "25")
+        if not value.isdecimal() or not 1 <= int(value) <= MAX_PAGE_SIZE:
+            raise ValueError(f"limit must be between 1 and {MAX_PAGE_SIZE}")
+        return int(value)
+
+    def filters(self, *names: str) -> dict[str, Any]:
+        values: dict[str, Any] = {name: self.query[name] for name in names if self.query.get(name)}
+        for name in ("dateFrom", "dateTo"):
+            if name in values:
+                values[name] = _date_bound(values[name], end=name == "dateTo")
+        return values
+
+
+def _date_bound(value: str, *, end: bool) -> str:
+    try:
+        if len(value) == 10:
+            date.fromisoformat(value)
+            return f"{value}T{'23:59:59.999999' if end else '00:00:00.000000'}"
+        return datetime.fromisoformat(value).isoformat(timespec="microseconds")
+    except ValueError as error:
+        raise ValueError("date filters must be ISO 8601 dates or datetimes") from error
 
 
 class Application:
@@ -37,245 +99,219 @@ class Application:
         *,
         token_secret: bytes,
         webhook_secret: bytes,
-        bedrock_client: Any = None,
-        event_client: Any = None,
-        event_bus_name: str = "",
-        auto_process: bool = True,
+        start_scan: Callable[[str], object],
+        chat_client: ConverseClient | None = None,
+        chat_model_id: str = "",
     ) -> None:
         self.repository = repository
-        self.scans = ScanService(repository, token_secret)
+        self.pipeline = ScanPipeline(repository)
+        self.token_secret = token_secret
         self.webhook_secret = webhook_secret
-        self.bedrock_client = bedrock_client
-        self.event_client = event_client
-        self.event_bus_name = event_bus_name
-        self.auto_process = auto_process
+        self.start_scan = start_scan
+        self.chat_client = chat_client
+        self.chat_model_id = chat_model_id
+        write, read = (ANALYST,), (ANALYST, AUDITOR)
+        case = r"/v1/cases/(?P<case_id>[\w-]{1,64})"
+        self.routes: list[tuple[str, re.Pattern[str], tuple[str, ...], Callable[..., dict[str, Any]]]] = [
+            ("POST", re.compile(r"/v1/scans"), write, self.create_scan),
+            ("GET", re.compile(r"/v1/scans/(?P<scan_id>[\w-]{1,64})"), read, self.get_scan),
+            ("GET", re.compile(r"/v1/cases"), read, self.list_cases),
+            ("GET", re.compile(case), read, self.get_case),
+            ("POST", re.compile(f"{case}/decision"), write, self.decide_case),
+            ("POST", re.compile(f"{case}/chat"), write, self.chat),
+            ("GET", re.compile(r"/v1/audit"), read, self.list_audit),
+            ("GET", re.compile(r"/v1/metrics"), read, self.metrics),
+        ]
 
     def handle(self, event: dict[str, Any]) -> dict[str, Any]:
-        request_id = self._request_id(event)
-        method = str(event.get("requestContext", {}).get("http", {}).get("method", event.get("httpMethod", "GET")))
-        path = str(event.get("rawPath", event.get("path", "/")))
-        log("request_received", request_id, method=method, path=path)
+        request = Request(event)
+        started = time.perf_counter()
+        response = self._respond(request)
+        elapsed = round((time.perf_counter() - started) * 1000, 1)
+        log("request", request.request_id, method=request.method, path=request.path, status=response["statusCode"], ms=elapsed)
+        metric("ApiLatency", elapsed, "Milliseconds")
+        return response
+
+    def _respond(self, request: Request) -> dict[str, Any]:
+        def fail(status: int, code: str, message: str, details: list[dict[str, str]] | None = None) -> dict[str, Any]:
+            return error_response(status, code, message, request.request_id, details)
+
         try:
-            reviewer = reviewer_identity(event) if path != "/v1/webhooks/razorpay" else "webhook:razorpay"
-            if method == "POST" and path == "/v1/scans":
-                scan_request = ScanRequest.model_validate_json(self._raw_body(event))
-                headers = {key.lower(): value for key, value in event.get("headers", {}).items()}
-                idempotency_key = headers.get("x-idempotency-key", "")
-                if not 8 <= len(idempotency_key) <= 128:
-                    raise ValueError("x-idempotency-key must contain 8 to 128 characters")
-                request_key = hashlib.sha256(f"{reviewer}:{idempotency_key}".encode()).hexdigest()
-                proposed_scan_id = str(uuid4())
-                scan_id = self.repository.claim_scan_request(request_key, proposed_scan_id, int(time.time()) + 86_400)
-                if scan_id != proposed_scan_id:
-                    existing = self.repository.get_scan(scan_id)
-                    if existing is None:
-                        raise ConflictError("The idempotent scan is not available yet")
-                    return json_response(202, self._scan_response(existing), request_id)
-                scan, sanitized = self.scans.create(scan_request, scan_id)
-                scan = self._dispatch(scan, sanitized)
-                return json_response(202, self._scan_response(scan), request_id)
-            if method == "GET" and path.startswith("/v1/scans/"):
-                found_scan = self.repository.get_scan(path.rsplit("/", 1)[1])
-                return (
-                    json_response(200, self._scan_response(found_scan), request_id)
-                    if found_scan
-                    else error_response(404, "NOT_FOUND", "Scan not found.", request_id)
-                )
-            if method == "POST" and path == "/v1/webhooks/razorpay":
-                raw = self._raw_body(event)
-                headers = {key.lower(): value for key, value in event.get("headers", {}).items()}
-                verify_and_claim(
-                    self.repository,
-                    body=raw,
-                    signature=headers.get("x-razorpay-signature", ""),
-                    timestamp=headers.get("x-webhook-timestamp", ""),
-                    event_id=headers.get("x-event-id", ""),
-                    secret=self.webhook_secret,
-                )
-                webhook_request = ScanRequest.model_validate_json(raw)
-                scan, sanitized = self.scans.create(webhook_request)
-                scan = self._dispatch(scan, sanitized)
-                return json_response(202, {"scanId": scan.scanId, "status": scan.status}, request_id)
-            if method == "GET" and path == "/v1/cases":
-                query = event.get("queryStringParameters") or {}
-                limit = self._limit(query.get("limit"))
-                self._validate_filters(query)
-                date_from = self._date_bound(query.get("dateFrom"), end=False)
-                date_to = self._date_bound(query.get("dateTo"), end=True)
-                cases, cursor = self.repository.list_cases(
-                    limit,
-                    query.get("cursor"),
-                    query.get("status"),
-                    query.get("pattern"),
-                    query.get("scoreBand"),
-                    date_from,
-                    date_to,
-                    query.get("search"),
-                )
-                return json_response(200, {"items": [self._case_response(item) for item in cases], "nextCursor": cursor}, request_id)
-            if path.startswith("/v1/cases/"):
-                suffix = path[len("/v1/cases/") :].split("/")
-                case_id = suffix[0]
-                case = self.repository.get_case(case_id)
-                if not case:
-                    return error_response(404, "NOT_FOUND", "Case not found.", request_id)
-                if method == "GET" and len(suffix) == 1:
-                    body = self._case_response(case)
-                    body["precedents"] = precedents(self.repository, case)
-                    return json_response(200, body, request_id)
-                if method == "POST" and suffix[1:] == ["decision"]:
-                    decision = decide(self.repository, case_id, DecisionRequest.model_validate_json(self._raw_body(event)), reviewer)
-                    return json_response(201, decision.model_dump(mode="json"), request_id)
-                if method == "POST" and suffix[1:] == ["chat"]:
-                    chat_request = ChatRequest.model_validate_json(self._raw_body(event))
-                    result = answer(self.bedrock_client, os.getenv("BEDROCK_MODEL_ID", "local-disabled"), case, chat_request.question)
-                    return json_response(200, result, request_id)
-            if method == "GET" and path == "/v1/audit":
-                query = event.get("queryStringParameters") or {}
-                date_from = self._date_bound(query.get("dateFrom"), end=False)
-                date_to = self._date_bound(query.get("dateTo"), end=True)
-                records, cursor = self.repository.list_audit(
-                    self._limit(query.get("limit")),
-                    query.get("cursor"),
-                    query.get("caseId"),
-                    query.get("actorId"),
-                    query.get("eventType"),
-                    date_from,
-                    date_to,
-                )
-                return json_response(200, {"items": [item.model_dump(mode="json") for item in records], "nextCursor": cursor}, request_id)
-            if method == "GET" and path == "/v1/metrics":
-                return json_response(200, operational_metrics(self.repository), request_id)
-            return error_response(404, "NOT_FOUND", "Route not found.", request_id)
+            if (request.method, request.path) == ("POST", "/v1/webhooks/payments"):
+                return self.webhook(request)  # authenticated by its signature, not by a user token
+            caller = principal(request.event)
+            for method, pattern, roles, route in self.routes:
+                if method == request.method and (match := pattern.fullmatch(request.path)):
+                    caller.require(*roles)
+                    return route(request, caller, **match.groupdict())
+            raise NotFound("Route")
         except AuthenticationError:
-            return error_response(401, "UNAUTHORIZED", "Authentication is required.", request_id)
+            return fail(401, "UNAUTHORIZED", "Authentication is required.")
+        except PermissionDenied as error:
+            return fail(403, "FORBIDDEN", f"{error}.")
+        except NotFound as error:
+            return fail(404, "NOT_FOUND", f"{error} not found.")
+        except WebhookError as error:
+            return fail(401, "WEBHOOK_REJECTED", str(error))
         except ValidationError as error:
             details = [{"field": ".".join(map(str, item["loc"])), "message": str(item["msg"])} for item in error.errors()[:20]]
-            return error_response(400, "VALIDATION_ERROR", "The request is invalid.", request_id, details)
-        except (json.JSONDecodeError, UnicodeDecodeError):
-            return error_response(400, "MALFORMED_JSON", "The request body is not valid JSON.", request_id)
-        except WebhookError as error:
-            return error_response(401, "WEBHOOK_REJECTED", str(error), request_id)
+            return fail(400, "VALIDATION_ERROR", "The request is invalid.", details)
+        except IdempotencyMismatch as error:
+            return fail(422, "IDEMPOTENCY_KEY_REUSED", str(error))
         except ConflictError as error:
-            return error_response(409, "CONFLICT", str(error), request_id)
+            return fail(409, "CONFLICT", str(error))
+        except ScanNotStarted:
+            return fail(503, "SCAN_NOT_STARTED", "The scan could not be started. Retry with the same idempotency key.")
         except ValueError as error:
-            return error_response(400, "BAD_REQUEST", str(error), request_id)
-        except Exception:
-            log("request_failed", request_id, path=path)
-            return error_response(500, "INTERNAL_ERROR", "The request could not be completed.", request_id)
+            return fail(400, "BAD_REQUEST", str(error))
+        except Exception as error:
+            log_failure("request_failed", request.request_id, error, path=request.path)
+            return fail(500, "INTERNAL_ERROR", "The request could not be completed.")
 
-    def _raw_body(self, event: dict[str, Any]) -> bytes:
-        raw = event.get("body", "")
-        encoded = raw.encode("utf-8") if isinstance(raw, str) else bytes(raw)
-        if event.get("isBase64Encoded"):
-            encoded = base64.b64decode(encoded, validate=True)
-        if len(encoded) > MAX_BODY_BYTES:
-            raise ValueError(f"Request body exceeds {MAX_BODY_BYTES} bytes")
-        return encoded
+    # Scans -------------------------------------------------------------------------------------------------------
 
-    def _body(self, event: dict[str, Any]) -> Any:
-        return json.loads(self._raw_body(event))
+    def create_scan(self, request: Request, caller: Principal) -> dict[str, Any]:
+        key = request.headers.get("x-idempotency-key", "")
+        if not 8 <= len(key) <= 128:
+            raise ValueError("x-idempotency-key must contain 8 to 128 characters")
+        payload = ScanRequest.model_validate_json(request.body())
+        scan, _ = self._submit(payload, f"scan:{caller.subject}:{key}")
+        return json_response(202, _scan_response(scan), request.request_id)
 
-    @staticmethod
-    def _limit(value: str | None) -> int:
-        limit = 25 if value is None else int(value)
-        if not 1 <= limit <= MAX_PAGE_SIZE:
-            raise ValueError(f"limit must be between 1 and {MAX_PAGE_SIZE}")
-        return limit
+    def webhook(self, request: Request) -> dict[str, Any]:
+        event_id, body = request.headers.get("x-event-id", ""), request.body()
+        verify(
+            body=body,
+            signature=request.headers.get("x-webhook-signature", ""),
+            timestamp=request.headers.get("x-webhook-timestamp", ""),
+            event_id=event_id,
+            secret=self.webhook_secret,
+        )
+        scan, created = self._submit(ScanRequest.model_validate_json(body), f"webhook:{event_id}")
+        # A duplicate is success, not an error: senders retry until they see a 2xx.
+        return json_response(
+            202 if created else 200, {"scanId": scan.scanId, "status": scan.status, "duplicate": not created}, request.request_id
+        )
 
-    @staticmethod
-    def _validate_filters(query: dict[str, str]) -> None:
-        if query.get("status") not in {None, "open", "resolved"}:
-            raise ValueError("status must be open or resolved")
-        if query.get("scoreBand") not in {None, "low", "medium", "high"}:
-            raise ValueError("scoreBand must be low, medium, or high")
-        if len(query.get("search", "")) > 128:
-            raise ValueError("search must not exceed 128 characters")
-
-    @staticmethod
-    def _date_bound(value: str | None, *, end: bool) -> str | None:
-        if not value:
-            return None
+    def _submit(self, payload: ScanRequest, idempotency_key: str) -> tuple[ScanRecord, bool]:
+        """Start at most one scan per key. The claim lasts a minute until the scan is safely started, then a day."""
+        key = hashlib.sha256(idempotency_key.encode()).hexdigest()
+        fingerprint = hashlib.sha256(payload.model_dump_json().encode()).hexdigest()
+        now, scan_id = int(time.time()), str(uuid4())
+        existing = self.repository.claim(key, Claim(scan_id, fingerprint), now, now + UNCONFIRMED_CLAIM_SECONDS)
+        if existing:
+            if existing.fingerprint != fingerprint:
+                raise IdempotencyMismatch("This idempotency key was already used with a different request")
+            found = self.repository.get_scan(existing.scan_id)
+            if found is None:
+                raise ConflictError("The first request with this key is still being processed")
+            return found, False
         try:
-            if len(value) == 10:
-                date.fromisoformat(value)
-                return f"{value}T{'23:59:59.999999' if end else '00:00:00'}Z"
-            datetime.fromisoformat(value.replace("Z", "+00:00"))
-            return value
-        except ValueError as error:
-            raise ValueError("date filters must be ISO 8601 dates or datetimes") from error
-
-    @staticmethod
-    def _request_id(event: dict[str, Any]) -> str:
-        headers = {key.lower(): value for key, value in event.get("headers", {}).items()}
-        candidate = headers.get("x-request-id", "")
-        return candidate if 1 <= len(candidate) <= 128 else str(uuid4())
-
-    def _dispatch(self, scan: Any, sanitized: list[dict[str, Any]]) -> Any:
-        if self.auto_process:
-            return self.scans.process(scan.scanId, sanitized)
-        if self.event_client is None:
-            return self._dispatch_failure(scan)
-        try:
-            response = self.event_client.put_events(
-                Entries=[
-                    {
-                        "EventBusName": self.event_bus_name,
-                        "Source": "trustgraph.scans",
-                        "DetailType": "ScanRequested",
-                        "Detail": json.dumps({"scanId": scan.scanId, "objectKey": scan.objectKey}),
-                    }
-                ]
-            )
-            if int(response.get("FailedEntryCount", 0)):
-                return self._dispatch_failure(scan)
+            scan = self.pipeline.create(payload, scan_id, self.token_secret)
+            try:
+                self.start_scan(scan_id)
+            except Exception as error:
+                log_failure("scan_dispatch_failed", scan_id, error)
+                self.pipeline.fail(scan_id)
+                raise ScanNotStarted from error
         except Exception:
-            return self._dispatch_failure(scan)
-        return scan
+            self.repository.release(key)
+            raise
+        self.repository.extend_claim(key, now + CLAIM_SECONDS)
+        return self.repository.get_scan(scan_id) or scan, True
 
-    def _dispatch_failure(self, scan: ScanRecord) -> ScanRecord:
-        failed = scan.model_copy(update={"status": "failed", "stage": "dispatch failed", "safeError": "The scan could not be started."})
-        self.repository.put_scan(failed)
-        return failed
+    def get_scan(self, request: Request, caller: Principal, scan_id: str) -> dict[str, Any]:
+        scan = self.repository.get_scan(scan_id)
+        if scan is None:
+            raise NotFound("Scan")
+        return json_response(200, _scan_response(scan), request.request_id)
 
-    @staticmethod
-    def _scan_response(scan: ScanRecord) -> dict[str, Any]:
-        return scan.model_dump(mode="json", exclude={"objectKey"})
+    # Cases -------------------------------------------------------------------------------------------------------
 
-    @staticmethod
-    def _case_response(case: CaseRecord) -> dict[str, Any]:
-        return case.model_dump(mode="json", exclude={"accountToken", "embedding"})
+    def _case(self, case_id: str) -> CaseRecord:
+        case = self.repository.get_case(case_id)
+        if case is None:
+            raise NotFound("Case")
+        return case
+
+    def list_cases(self, request: Request, caller: Principal) -> dict[str, Any]:
+        filters = CaseFilter(**request.filters("status", "pattern", "scoreBand", "dateFrom", "dateTo", "search"))
+        cases, cursor = self.repository.list_cases(filters, request.limit(), request.query.get("cursor"))
+        return json_response(200, {"items": [_case_response(case) for case in cases], "nextCursor": cursor}, request.request_id)
+
+    def get_case(self, request: Request, caller: Principal, case_id: str) -> dict[str, Any]:
+        case = self._case(case_id)
+        return json_response(200, {**_case_response(case), "precedents": precedents(self.repository, case)}, request.request_id)
+
+    def decide_case(self, request: Request, caller: Principal, case_id: str) -> dict[str, Any]:
+        payload = DecisionRequest.model_validate_json(request.body())
+        decision = decide(self.repository, self._case(case_id), payload, caller.subject)
+        return json_response(201, decision.model_dump(mode="json"), request.request_id)
+
+    def chat(self, request: Request, caller: Principal, case_id: str) -> dict[str, Any]:
+        payload = ChatRequest.model_validate_json(request.body())
+        result = answer(self.chat_client, self.chat_model_id, self._case(case_id), payload.question)
+        return json_response(200, result, request.request_id)
+
+    # Oversight ---------------------------------------------------------------------------------------------------
+
+    def list_audit(self, request: Request, caller: Principal) -> dict[str, Any]:
+        filters = AuditFilter(**request.filters("caseId", "actorId", "eventType", "dateFrom", "dateTo"))
+        records, cursor = self.repository.list_audit(filters, request.limit(), request.query.get("cursor"))
+        return json_response(200, {"items": [item.model_dump(mode="json") for item in records], "nextCursor": cursor}, request.request_id)
+
+    def metrics(self, request: Request, caller: Principal) -> dict[str, Any]:
+        return json_response(200, operational_metrics(self.repository), request.request_id)
 
 
-def _secret(reference: str) -> bytes:
-    import boto3
+def _scan_response(scan: ScanRecord) -> dict[str, Any]:
+    return scan.model_dump(mode="json")
 
-    response = boto3.client(
-        "secretsmanager", config=Config(connect_timeout=2, read_timeout=2, retries={"max_attempts": 2})
-    ).get_secret_value(SecretId=reference)
-    return str(response["SecretString"]).encode()
+
+def _case_response(case: CaseRecord) -> dict[str, Any]:
+    return case.model_dump(mode="json", exclude={"accountTokens", "embedding"})
 
 
 def _build_application() -> Application:
-    if os.getenv("AWS_LAMBDA_FUNCTION_NAME"):
-        import boto3
+    import boto3
+    from botocore.config import Config
 
-        repository: Repository = AwsRepository(os.environ["TABLE_NAME"], os.environ["ARTIFACT_BUCKET"])
-        return Application(
-            repository,
-            token_secret=_secret(os.environ["TOKENIZATION_SECRET_REFERENCE"]),
-            webhook_secret=_secret(os.environ["WEBHOOK_SECRET_REFERENCE"]),
-            bedrock_client=boto3.client("bedrock-runtime", config=Config(connect_timeout=2, read_timeout=8, retries={"max_attempts": 2})),
-            event_client=boto3.client("events", config=Config(connect_timeout=2, read_timeout=3, retries={"max_attempts": 2})),
-            event_bus_name=os.environ["EVENT_BUS_NAME"],
-            auto_process=False,
-        )
-    return Application(InMemoryRepository(), token_secret=b"local-test-tokenization-key", webhook_secret=b"local-test-webhook-key")
+    from backend.repositories.aws import AwsRepository
+
+    def client(service: str, read_timeout: int) -> Any:
+        return boto3.client(service, config=Config(connect_timeout=2, read_timeout=read_timeout, retries={"max_attempts": 2}))
+
+    secrets, events = client("secretsmanager", 3), client("events", 3)
+
+    def secret(variable: str) -> bytes:
+        return str(secrets.get_secret_value(SecretId=os.environ[variable])["SecretString"]).encode()
+
+    def start_scan(scan_id: str) -> None:
+        entry = {
+            "EventBusName": os.environ["EVENT_BUS_NAME"],
+            "Source": "trustgraph.scans",
+            "DetailType": "ScanRequested",
+            "Detail": json.dumps({"scanId": scan_id}),
+        }
+        if events.put_events(Entries=[entry])["FailedEntryCount"]:
+            raise RuntimeError("EventBridge rejected the scan request")
+
+    model_id = os.environ.get("BEDROCK_MODEL_ID", "")
+    return Application(
+        AwsRepository(os.environ["TABLE_NAME"], os.environ["ARTIFACT_BUCKET"]),
+        token_secret=secret("TOKENIZATION_SECRET_REFERENCE"),
+        webhook_secret=secret("WEBHOOK_SECRET_REFERENCE"),
+        start_scan=start_scan,
+        chat_client=client("bedrock-runtime", 10) if model_id else None,
+        chat_model_id=model_id,
+    )
 
 
-_application = _build_application()
+_application: Application | None = None
 
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
-    del context
+    global _application
+    if _application is None:
+        _application = _build_application()
     return _application.handle(event)

@@ -5,7 +5,7 @@ const attributesSchema = z.record(z.string(), z.union([z.string(), z.number(), z
 export const paymentEventSchema = z
   .object({
     eventId: z.string().min(1).max(128),
-    occurredAt: z.string().datetime(),
+    occurredAt: z.string().datetime({ offset: true }),
     accountAlias: z.string().min(1).max(256),
     amountPaise: z.number().int().min(0).max(1_000_000_000),
     currency: z.literal("INR"),
@@ -27,9 +27,8 @@ export const nodeSchema = z
   .object({
     id: z.string(),
     score: z.number().min(0).max(1),
-    pattern: z.string(),
-    evidenceIds: z.array(z.string()),
     status: z.enum(["normal", "review", "high_risk"]),
+    caseId: z.string().nullable(),
   })
   .strict();
 
@@ -48,12 +47,13 @@ export const scanSchema = z
     safeError: z.string().nullable().optional(),
     nodes: z.array(nodeSchema),
     edges: z.array(edgeSchema),
-    evidenceIds: z.array(z.string()),
+    linksOmitted: z.number().int(),
+    caseIds: z.array(z.string()),
   })
   .strict();
 
 export const evidenceSchema = z
-  .object({ evidenceId: z.string(), claim: z.string(), sourceType: z.string(), sourceRef: z.string(), attributes: attributesSchema })
+  .object({ evidenceId: z.string(), claim: z.string(), sourceType: z.string(), attributes: attributesSchema })
   .strict();
 
 export const recommendationSchema = z
@@ -85,7 +85,9 @@ export const caseSchema = z
     caseId: z.string(),
     scanId: z.string(),
     accountAlias: z.string(),
+    members: z.array(z.string()).min(1),
     status: z.enum(["open", "resolved"]),
+    detection: z.enum(["known_pattern", "novel_structure"]),
     pattern: z.string(),
     score: z.number().min(0).max(1),
     createdAt: z.string(),

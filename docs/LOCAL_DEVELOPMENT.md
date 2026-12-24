@@ -1,29 +1,21 @@
 # Local development
 
-## Prerequisites
-
-Python 3.12, Node 22, Docker with ARM64 build support, AWS CLI v2, SAM CLI, and `jq` for deployment scripts.
-
-## Install
+Needs Python 3.12 and Node 22.13 or newer. Docker is only for building the inference image.
 
 ```bash
-python3.12 -m pip install --require-hashes -r backend/requirements-dev.lock
-cd frontend && npm ci
+make install
+make dev      # http://127.0.0.1:3100, sign in with any email and password
 ```
 
-Copy `.env.example` to an ignored local environment file only when running against configured AWS resources. Never put secrets in `NEXT_PUBLIC_*` variables.
+`make dev` runs the real API code, model and scan pipeline on in-memory storage. Data is lost on restart. Sign-in is a development stand-in that
+exists only outside production builds. To see a decision overturned, sign out and sign in with a second email.
 
-## Deterministic local browser flow
+| Command | Does |
+|---|---|
+| `make check` | Lint, types, Python tests with coverage, frontend tests and build, template validation |
+| `make frontend-e2e` | Browser tests; the release flow uses no mocks |
+| `make train` | Retrain and re-evaluate (about four minutes, needs `model_pipeline/requirements-train.txt`) |
+| `python3.12 -m scripts.model_card` | Rewrite the model card from the bundle |
+| `python3.12 -m scripts.make_sample` | Rewrite the demo batch |
 
-Playwright starts two local processes: `scripts/local_api.py` on port 3001 and Next.js on port 3100. The API uses the real Pydantic handlers, tokenization, graph builder, saved model bundle, evidence/case services, and an in-memory repository. The non-production authentication seam returns a fixed test access token. Critical release-flow tests do not intercept API responses.
-
-```bash
-cd frontend
-npx playwright test e2e/release-flow.spec.ts
-```
-
-This proves local application behavior only. It does not emulate AWS IAM, Cognito cryptographic JWT verification, API Gateway, S3, DynamoDB, EventBridge, Step Functions, Bedrock, or CloudWatch.
-
-## Full local checks
-
-Use `make check`, then run the commands listed in `TEST_REPORT.md`, including dependency/secret scans, Playwright, Docker, `cfn-lint`, and `sam validate --lint`.
+Set `PYTHON=path/to/python` for `make` and the browser tests to use a virtual environment.

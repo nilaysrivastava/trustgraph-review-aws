@@ -1,58 +1,68 @@
-# Target AWS architecture
+# Architecture
 
 ```mermaid
 flowchart LR
-    Analyst[Analyst browser] -->|Cognito JWT| API[API Gateway HTTP API]
-    Webhook[Synthetic webhook caller] -->|Timestamped HMAC| API
-    API --> Ingest[API Lambda\nvalidate + tokenize]
-    Ingest -->|sanitized payload| S3[(Encrypted versioned S3)]
-    Ingest -->|scan metadata| DDB[(Encrypted DynamoDB)]
-    Ingest --> Bus[EventBridge bus]
+    Analyst -->|Cognito JWT with role| API[API Gateway + API Lambda]
+    Sender[Payment system] -->|signed webhook| API
+    API -->|tokenized batch| S3[(S3)]
+    API -->|scan record, idempotency claim| DDB[(DynamoDB)]
+    API -->|scan ID| Bus[EventBridge]
     Bus --> SF[Step Functions Express]
-    SF --> Workflow[Workflow Lambda]
-    SF --> Infer[ARM64 inference Lambda image]
-    Infer --> Bundle[Versioned load-only bundle]
-    Workflow --> DDB
-    API -->|bounded evidence only| Bedrock[Bedrock Converse]
-    API --> Logs[CloudWatch logs + alarms]
-    SF --> Logs
-    DDB --> API --> Analyst
+    Bus -.->|undeliverable| DLQ[SQS dead letters + alarm]
+    SF -->|1 prepare| W[Workflow Lambda]
+    SF -->|2 score| M[Inference image]
+    SF -->|3 finalize| W
+    W <--> DDB
+    W <--> S3
+    M <--> S3
+    API -->|redacted question + evidence| Bedrock
 ```
 
-## Services
+## One scan
 
-- AWS Amplify Hosting: Next.js frontend.
-- Amazon Cognito: analyst authentication.
-- Amazon API Gateway HTTP API: public API boundary.
-- AWS Lambda: validation, ingestion, cases, decisions, audit, metrics, and chat.
-- AWS Lambda container image in Amazon ECR: versioned graph inference.
-- AWS Step Functions Express: scan orchestration.
-- Amazon EventBridge: scan-request events.
-- Amazon DynamoDB: scan records (including returned graph summaries), cases, recommendations, decisions, audit events, and idempotency records.
-- Amazon S3: sanitized scan inputs with a seven-day lifecycle rule.
-- Amazon Bedrock Runtime: evidence-bounded explanation and chat.
-- Amazon CloudWatch: logs, metrics, traces, and alarms.
-- AWS Secrets Manager: webhook and tokenization secret references supplied as parameters.
-- AWS SAM/CloudFormation: repeatable infrastructure.
+1. **Accept.** The API validates up to 500 events, replaces identifiers with keyed tokens, claims the idempotency key, stores the batch and
+   publishes the scan ID. The caller gets `202`.
+2. **Prepare.** Look up other accounts seen in the last 30 days with any of the same tokens, so a ring split over several batches is still
+   one ring.
+3. **Score.** Build the account-identifier graph, score each account, group flagged accounts into rings, and explain each ring.
+4. **Finalize.** Open one case per ring, remember the batch's identifiers, and mark the scan done.
 
-## Scan flow
+States pass only the scan ID; documents live in S3. Each step can run twice safely, because EventBridge and Express workflows deliver at least
+once: case IDs are derived from scan and members, writes are conditional, and a finished scan cannot be reopened.
 
-1. Frontend sends a valid request through API Gateway.
-2. Ingestion Lambda authenticates or verifies webhook signature, enforces idempotency, validates the schema, and tokenizes identifiers.
-3. Sanitized input is stored in S3 and scan metadata in DynamoDB.
-4. EventBridge starts the Step Functions workflow.
-5. Workflow builds an account projection and ordered feature tensor.
-6. Inference Lambda loads a versioned artifact; it never trains online.
-7. Deterministic evidence extraction creates review cases.
-8. Frontend polls scan status and renders returned nodes and edges.
-9. Human decisions are new records, never updates to recommendations.
+## DynamoDB: one table
 
-## App Runner decision
+| Item | PK | SK | Index |
+|---|---|---|---|
+| Scan | `SCAN#id` | `META` | GSI1 `SCANMONTH#yyyy-mm` by time |
+| Case (with latest decision) | `CASE#id` | `META` | GSI1 `CASESTATUS#open` or `#resolved` by time |
+| Original recommendation | `CASE#id` | `RECOMMENDATION` | |
+| Every decision ever made | `CASE#id` | `DECISION#version` | |
+| Audit event | `AUDIT#yyyy-mm` | `time#id` | GSI2 `AUDITCASE#caseId` by time |
+| Idempotency claim (expires) | `CLAIM#hash` | `META` | |
+| Identifier history (expires) | `LINK#type#token` | account token | |
+| Dashboard counters | `COUNTERS` | `SHARD#0-9` | |
 
-Start with a Lambda container because the demonstration should scale to zero. Use App Runner only if measured cold-start/package behavior makes the inference Lambda unreliable. Document the cost trade-off before changing the architecture.
+- A decision, the case change, the audit event and the counters commit in **one transaction**. There is no state in which one exists
+  without the others.
+- Counters are spread over ten items, so simultaneous decisions rarely collide. Collisions are retried.
+- Graphs go to S3 because they can exceed DynamoDB's 400 KB item limit.
+- Requests use `GetItem` and `Query`, never `Scan`; IAM does not allow `Scan`.
 
-## Release-candidate implementation status
+## Code
 
-The repository includes these target resources plus a deterministic local HTTP adapter used only for browser-to-backend tests. Local tests prove the application service path with an in-memory repository; they do not prove API Gateway, IAM, Cognito, EventBridge delivery, Step Functions execution, Lambda cold starts, DynamoDB/S3 semantics, Bedrock access, CloudWatch alarms, cost, or latency in AWS.
+| Path | Role |
+|---|---|
+| `backend/domain` | Models, tokenization, roles. No I/O. |
+| `backend/services` | Scan pipeline, decisions, chat, precedents |
+| `backend/repositories` | In-memory and AWS storage behind one interface and **one shared contract test suite** |
+| `backend/functions`, `inference` | Thin Lambda entry points |
+| `model_pipeline` | Data generator, graph, features, training (torch), serving (numpy), ring analysis |
+| `frontend` | Next.js analyst workspace |
+| `infra/template.yaml` | AWS SAM stack |
 
-SAM's DynamoDB managed policy requires a resource suffix for the table's indexes; that is the only resource wildcard expected in generated IAM. The bucket policy's broad principal/action appears only in a conditional deny of insecure transport and grants nothing.
+## What has been verified
+
+Unit, contract, browser and packaging tests run on every push. The AWS adapter and all Lambda handlers run against **emulated** DynamoDB, S3,
+EventBridge and Secrets Manager (moto), on a table created from the real template. **Nothing has been deployed**, so IAM evaluation, Cognito
+sign-in, cold starts, latency, cost and live Bedrock answers are unmeasured.

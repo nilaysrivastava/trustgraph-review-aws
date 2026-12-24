@@ -1,57 +1,93 @@
-name: release-candidate
+name: ci
 
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  verify:
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 35
+  python:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-        with: {fetch-depth: 0}
-      - uses: actions/setup-python@v5
-        with: {python-version: "3.12", cache: pip, cache-dependency-path: "backend/requirements*.lock"}
-      - uses: actions/setup-node@v4
-        with: {node-version: "22.19.0", cache: npm, cache-dependency-path: frontend/package-lock.json}
-      - name: Install validation tools and hash-locked backend dependencies
-        run: python -m pip install --require-hashes -r backend/requirements-dev.lock && python -m pip install pip-audit==2.9.0
-      - name: Install SAM CLI
-        uses: aws-actions/setup-sam@v2
-        with: {use-installer: true}
-      - name: Secret scan
-        uses: gitleaks/gitleaks-action@v2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Repository privacy patterns
-        run: ./scripts/check-no-secrets.sh
-      - name: Python dependency audit
-        run: pip-audit -r backend/requirements.lock
-      - name: Python format, lint, typecheck, and tests
-        run: |
-          python -m ruff format --check backend model_pipeline inference scripts
-          python -m ruff check backend model_pipeline inference scripts
-          python -m mypy
-          python -m pytest -q
-      - name: CloudFormation and SAM validation
-        run: |
-          pipx run --spec cfn-lint==1.39.1 cfn-lint infra/template.yaml
-          sam validate --lint --template-file infra/template.yaml
-      - name: Frontend dependency and application checks
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: {python-version: "3.12", cache: pip, cache-dependency-path: "**/requirements*.lock"}
+      - &python-dependencies
+        run: python -m pip install --require-hashes -r backend/requirements-dev.lock
+      - run: python -m ruff format --check backend model_pipeline inference scripts
+      - run: python -m ruff check backend model_pipeline inference scripts
+      - run: python -m mypy
+      - run: python -m pytest -q --cov
+      - name: Known vulnerabilities in runtime dependencies
+        run: pipx run pip-audit==2.9.0 --disable-pip --require-hashes -r inference/requirements.lock
+
+  frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults: {run: {working-directory: frontend}}
+    steps:
+      - *checkout
+      - &node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: {node-version: "22", cache: npm, cache-dependency-path: frontend/package-lock.json}
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - name: Known vulnerabilities in code that ships to users
+        run: npm audit --omit=dev --audit-level=high
+
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - *python
+      - *node
+      - *python-dependencies
+      - run: npm ci && npx playwright install --with-deps chromium
         working-directory: frontend
+      - run: npm run test:e2e
+        working-directory: frontend
+        env: {PYTHON: python}
+
+  infrastructure:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - *python
+      - uses: aws-actions/setup-sam@341eee193f458fa5aae5d52c94b0c5cf3a1c5a52 # v3
+        with: {use-installer: true}
+      - run: pipx run cfn-lint==1.39.1 infra/template.yaml infra/ecr-bootstrap.yaml
+      - run: sam validate --lint --template-file infra/template.yaml
+      - name: The packaged Lambda imports with only what is in the package
         run: |
-          npm ci
-          npm audit --audit-level=high
-          npm run lint
-          npm run typecheck
-          npm test
-          npm run build
-          npx playwright install --with-deps chromium
-          npm run test:e2e
-      - name: Lambda ARM64 inference image
-        run: docker build --platform linux/arm64 -f inference/Dockerfile -t trustgraph-inference:ci .
+          make build-ApiFunction ARTIFACTS_DIR="$RUNNER_TEMP/api" PYTHON=python
+          cd "$RUNNER_TEMP/api" && python -I -S -c "import sys; sys.path[:0] = ['.']; import backend.functions.api.app, backend.functions.workflow.app"
+      - name: The inference image loads the model
+        run: |
+          docker build -f inference/Dockerfile -t inference .
+          docker run --rm --entrypoint python inference -c "import inference.app as app; print(app._model.bundle.model_version)"
+
+  secrets:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {fetch-depth: 0}
+      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env: {GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}"}
+      - run: ./scripts/check-no-secrets.sh

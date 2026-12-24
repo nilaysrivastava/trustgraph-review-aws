@@ -14,6 +14,13 @@ test("protected routes redirect and a restored session loads API metrics", async
   await expect(page.getByText("Workflow activity")).toBeVisible();
 });
 
+test("sign-in never redirects to another site", async ({ page }) => {
+  await authenticate(page);
+  await page.route("http://127.0.0.1:3001/v1/metrics", (route) => json(route, metrics));
+  await page.goto("/login?next=//evil.example/phish");
+  await expect(page).toHaveURL("http://127.0.0.1:3100/dashboard");
+});
+
 test("dashboard exposes loading, empty, error, and schema mismatch states", async ({ page }) => {
   await authenticate(page);
   await page.route("http://127.0.0.1:3001/v1/metrics", async (route) => {

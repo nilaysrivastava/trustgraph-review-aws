@@ -15,17 +15,19 @@ Metadata:
 Parameters:
   StageName: {Type: String, Default: dev, AllowedPattern: "^[a-z0-9-]+$"}
   AllowedOrigin: {Type: String, Default: "http://localhost:3000", AllowedPattern: "^https?://[^*]+$"}
-  BedrockModelId: {Type: String, Default: configure-before-use}
+  BedrockModelId: {Type: String, Default: "", Description: Optional model or inference profile ID; empty answers questions by quoting evidence}
+  BedrockResourceArns: {Type: CommaDelimitedList, Default: "arn:aws:bedrock:ap-south-1::foundation-model/none", Description: "Exact model and inference profile ARNs the API may invoke; required with BedrockModelId"}
   InferenceImageUri:
     Type: String
     Description: Immutable full-commit-SHA image in the stack-managed inference repository
-    AllowedPattern: '^052795572090\.dkr\.ecr\.ap-south-1\.amazonaws\.com/trustgraph-inference-dev:[0-9a-f]{40}$'
+    AllowedPattern: '^[0-9]{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com/trustgraph-inference-[a-z0-9-]+:[0-9a-f]{40}$'
   WebhookSecretArn: {Type: String, Description: ARN of an existing Secrets Manager webhook HMAC secret}
   TokenizationSecretArn: {Type: String, Description: ARN of an existing Secrets Manager tokenization HMAC key}
   AlarmTopicArn: {Type: String, Default: "", Description: Optional existing SNS alarm topic ARN}
 
 Conditions:
   HasAlarmTopic: !Not [!Equals [!Ref AlarmTopicArn, ""]]
+  HasBedrock: !Not [!Equals [!Ref BedrockModelId, ""]]
 
 Globals:
   Function:
@@ -38,10 +40,6 @@ Globals:
         APP_VERSION: release-candidate
         TABLE_NAME: !Ref ApplicationTable
         ARTIFACT_BUCKET: !Ref ArtifactBucket
-        BEDROCK_MODEL_ID: !Ref BedrockModelId
-        EVENT_BUS_NAME: !Ref ScanEventBus
-        WEBHOOK_SECRET_REFERENCE: !Ref WebhookSecretArn
-        TOKENIZATION_SECRET_REFERENCE: !Ref TokenizationSecretArn
 
 Resources:
   HttpApi:
@@ -51,9 +49,10 @@ Resources:
       FailOnWarnings: true
       CorsConfiguration:
         AllowOrigins: [!Ref AllowedOrigin]
-        AllowHeaders: [authorization, content-type, x-request-id, x-idempotency-key, x-event-id, x-webhook-timestamp, x-razorpay-signature]
+        AllowHeaders: [authorization, content-type, x-request-id, x-idempotency-key]
         AllowMethods: [GET, POST, OPTIONS]
         MaxAge: 600
+      DefaultRouteSettings: {ThrottlingRateLimit: 25, ThrottlingBurstLimit: 50}
       Auth:
         DefaultAuthorizer: CognitoAuthorizer
         Authorizers:
@@ -65,6 +64,7 @@ Resources:
 
   HealthFunction:
     Type: AWS::Serverless::Function
+    Metadata: {BuildMethod: makefile}
     Properties:
       CodeUri: ../
       Runtime: python3.12
@@ -75,22 +75,32 @@ Resources:
 
   ApiFunction:
     Type: AWS::Serverless::Function
+    Metadata: {BuildMethod: makefile}
     Properties:
       CodeUri: ../
       Runtime: python3.12
       Architectures: [arm64]
       Handler: backend.functions.api.app.handler
+      Environment:
+        Variables:
+          EVENT_BUS_NAME: !Ref ScanEventBus
+          BEDROCK_MODEL_ID: !Ref BedrockModelId
+          WEBHOOK_SECRET_REFERENCE: !Ref WebhookSecretArn
+          TOKENIZATION_SECRET_REFERENCE: !Ref TokenizationSecretArn
       Policies:
-        - DynamoDBCrudPolicy: {TableName: !Ref ApplicationTable}
-        - S3WritePolicy: {BucketName: !Ref ArtifactBucket}
+        - !Ref DataAccessPolicy
         - Statement:
-            - {Sid: ReadConfiguredSecrets, Effect: Allow, Action: [secretsmanager:GetSecretValue], Resource: [!Ref WebhookSecretArn, !Ref TokenizationSecretArn]}
-            - {Sid: PublishScanRequests, Effect: Allow, Action: [events:PutEvents], Resource: !GetAtt ScanEventBus.Arn}
-            - {Sid: ConverseConfiguredModel, Effect: Allow, Action: [bedrock:InvokeModel], Resource: !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/${BedrockModelId}"}
+            - {Sid: ReadConfiguredSecrets, Effect: Allow, Action: "secretsmanager:GetSecretValue", Resource: [!Ref WebhookSecretArn, !Ref TokenizationSecretArn]}
+            - {Sid: PublishScanRequests, Effect: Allow, Action: "events:PutEvents", Resource: !GetAtt ScanEventBus.Arn}
+            - {Sid: ReleaseIdempotencyClaims, Effect: Allow, Action: "dynamodb:DeleteItem", Resource: !GetAtt ApplicationTable.Arn, Condition: {"ForAllValues:StringLike": {"dynamodb:LeadingKeys": ["CLAIM#*"]}}}
+            - !If
+              - HasBedrock
+              - {Sid: ConverseConfiguredModel, Effect: Allow, Action: "bedrock:InvokeModel", Resource: !Ref BedrockResourceArns}
+              - !Ref AWS::NoValue
       Events:
         CreateScan: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Method: POST, Path: /v1/scans}}
         GetScan: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Method: GET, Path: "/v1/scans/{scanId}"}}
-        Webhook: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Method: POST, Path: /v1/webhooks/razorpay, Auth: {Authorizer: NONE}}}
+        Webhook: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Method: POST, Path: /v1/webhooks/payments, Auth: {Authorizer: NONE}}}
         ListCases: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Method: GET, Path: /v1/cases}}
         GetCase: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Method: GET, Path: "/v1/cases/{caseId}"}}
         Decide: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Method: POST, Path: "/v1/cases/{caseId}/decision"}}
@@ -100,15 +110,15 @@ Resources:
 
   WorkflowFunction:
     Type: AWS::Serverless::Function
+    Metadata: {BuildMethod: makefile}
     Properties:
       CodeUri: ../
       Runtime: python3.12
       Architectures: [arm64]
       Handler: backend.functions.workflow.app.handler
-      Timeout: 30
-      Policies:
-        - DynamoDBCrudPolicy: {TableName: !Ref ApplicationTable}
-        - S3ReadPolicy: {BucketName: !Ref ArtifactBucket}
+      MemorySize: 1024
+      Timeout: 60
+      Policies: [!Ref DataAccessPolicy]
 
   InferenceFunction:
     Type: AWS::Serverless::Function
@@ -117,9 +127,27 @@ Resources:
       ImageUri: !Ref InferenceImageUri
       Architectures: [arm64]
       MemorySize: 1024
-      Timeout: 30
+      Timeout: 60
       ReservedConcurrentExecutions: 5
-      Environment: {Variables: {MODEL_BUNDLE_PATH: /var/task/model_pipeline/artifacts/v1}}
+      Policies: [!Ref DataAccessPolicy]
+
+  DataAccessPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Description: Table and artifact access without Scan, without general deletes, and with an append-only audit trail
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: ReadAndWriteRecords
+            Effect: Allow
+            Action: ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:BatchWriteItem"]
+            Resource: [!GetAtt ApplicationTable.Arn, !Sub "${ApplicationTable.Arn}/index/*"]
+          - Sid: AuditIsAppendOnly
+            Effect: Deny
+            Action: ["dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:BatchWriteItem"]
+            Resource: !GetAtt ApplicationTable.Arn
+            Condition: {"ForAnyValue:StringLike": {"dynamodb:LeadingKeys": ["AUDIT#*"]}}
+          - {Sid: ScanDocuments, Effect: Allow, Action: ["s3:GetObject", "s3:PutObject"], Resource: !Sub "${ArtifactBucket.Arn}/scans/*"}
 
   InferenceRepository:
     Type: AWS::ECR::Repository
@@ -167,81 +195,55 @@ Resources:
 
   ScanStateMachine:
     Type: AWS::Serverless::StateMachine
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: states carry only the scan ID, because a 500-event batch can exceed the 256 KB state limit
     Properties:
       Type: EXPRESS
       Tracing: {Enabled: true}
       Definition:
-        StartAt: Validate
+        StartAt: Prepare
+        TimeoutSeconds: 240
         States:
-          Validate:
+          Prepare:
             Type: Task
             Resource: arn:aws:states:::lambda:invoke
-            Parameters: {FunctionName: !GetAtt WorkflowFunction.Arn, "Payload.$": "$"}
-            ResultSelector: {"scanId.$": "$.Payload.scanId", "events.$": "$.Payload.events"}
-            Next: SanitizeTokenize
-            Catch: [{ErrorEquals: [States.ALL], ResultPath: "$.error", Next: PersistFailure}]
-          SanitizeTokenize:
-            Type: Task
-            Resource: arn:aws:states:::lambda:invoke
-            Parameters: {FunctionName: !GetAtt WorkflowFunction.Arn, Payload: {"scanId.$": "$.scanId", "events.$": "$.events", stage: sanitize/tokenize}}
-            ResultSelector: {"scanId.$": "$.Payload.scanId", "events.$": "$.Payload.events"}
-            Next: PersistInput
-            Catch: [{ErrorEquals: [States.ALL], ResultPath: "$.error", Next: PersistFailure}]
-          PersistInput:
-            Type: Task
-            Resource: arn:aws:states:::lambda:invoke
-            Parameters: {FunctionName: !GetAtt WorkflowFunction.Arn, Payload: {"scanId.$": "$.scanId", "events.$": "$.events", stage: persist input}}
-            ResultSelector: {"scanId.$": "$.Payload.scanId", "events.$": "$.Payload.events"}
-            Next: ProjectGraph
-            Catch: [{ErrorEquals: [States.ALL], ResultPath: "$.error", Next: PersistFailure}]
-          ProjectGraph:
-            Type: Task
-            Resource: arn:aws:states:::lambda:invoke
-            Parameters: {FunctionName: !GetAtt WorkflowFunction.Arn, Payload: {"scanId.$": "$.scanId", "events.$": "$.events", stage: project graph}}
-            ResultSelector: {"scanId.$": "$.Payload.scanId", "events.$": "$.Payload.events"}
-            Next: BuildFeatures
-            Catch: [{ErrorEquals: [States.ALL], ResultPath: "$.error", Next: PersistFailure}]
-          BuildFeatures:
-            Type: Task
-            Resource: arn:aws:states:::lambda:invoke
-            Parameters: {FunctionName: !GetAtt WorkflowFunction.Arn, Payload: {"scanId.$": "$.scanId", "events.$": "$.events", stage: build features}}
-            ResultSelector: {"scanId.$": "$.Payload.scanId", "events.$": "$.Payload.events"}
-            Next: InvokeVersionedInference
-            Catch: [{ErrorEquals: [States.ALL], ResultPath: "$.error", Next: PersistFailure}]
-          InvokeVersionedInference:
-            Type: Task
-            Resource: arn:aws:states:::lambda:invoke
-            Parameters: {FunctionName: !GetAtt InferenceFunction.Arn, Payload: {"events.$": "$.events"}}
-            ResultPath: $.inference
-            Next: ExtractEvidence
-            Catch: [{ErrorEquals: [States.ALL], ResultPath: "$.error", Next: PersistFailure}]
-          ExtractEvidence:
-            Type: Task
-            Resource: arn:aws:states:::lambda:invoke
-            Parameters: {FunctionName: !GetAtt WorkflowFunction.Arn, Payload: {"scanId.$": "$.scanId", "events.$": "$.events", "predictions.$": "$.inference.Payload.predictions", stage: extract deterministic evidence}}
-            ResultSelector: {"scanId.$": "$.Payload.scanId", "events.$": "$.Payload.events", "predictions.$": "$.Payload.predictions"}
-            Next: CreateCases
-            Catch: [{ErrorEquals: [States.ALL], ResultPath: "$.error", Next: PersistFailure}]
-          CreateCases:
-            Type: Task
-            Resource: arn:aws:states:::lambda:invoke
-            Parameters: {FunctionName: !GetAtt WorkflowFunction.Arn, Payload: {"scanId.$": "$.scanId", "events.$": "$.events", "predictions.$": "$.predictions", stage: create cases}}
-            ResultSelector: {"scanId.$": "$.Payload.scanId", "events.$": "$.Payload.events", "predictions.$": "$.Payload.predictions"}
-            Next: FinalizeScan
-            Catch: [{ErrorEquals: [States.ALL], ResultPath: "$.error", Next: PersistFailure}]
-          FinalizeScan:
-            Type: Task
-            Resource: arn:aws:states:::lambda:invoke
-            Parameters: {FunctionName: !GetAtt WorkflowFunction.Arn, Payload: {"scanId.$": "$.scanId", "events.$": "$.events", "predictions.$": "$.predictions", stage: finalize scan}}
+            Parameters: {FunctionName: !GetAtt WorkflowFunction.Arn, Payload: {"scanId.$": "$.scanId", step: prepare}}
             OutputPath: $.Payload
-            End: true
-            Catch: [{ErrorEquals: [States.ALL], ResultPath: "$.error", Next: PersistFailure}]
-          PersistFailure:
+            Retry:
+              - {ErrorEquals: [ConflictError], MaxAttempts: 0}
+              - {ErrorEquals: [States.ALL], IntervalSeconds: 2, MaxAttempts: 3, BackoffRate: 2, JitterStrategy: FULL}
+            Catch: [{ErrorEquals: [States.ALL], ResultPath: $.error, Next: RecordFailure}]
+            Next: Score
+          Score:
             Type: Task
             Resource: arn:aws:states:::lambda:invoke
-            Parameters: {FunctionName: !GetAtt WorkflowFunction.Arn, Payload: {"scanId.$": "$.scanId", stage: failure}}
-            Next: WorkflowFailed
-          WorkflowFailed: {Type: Fail, Error: ScanWorkflowFailed, Cause: "A safe failure status was persisted"}
+            Parameters: {FunctionName: !GetAtt InferenceFunction.Arn, Payload: {"scanId.$": "$.scanId"}}
+            OutputPath: $.Payload
+            Retry:
+              - {ErrorEquals: [ConflictError], MaxAttempts: 0}
+              - {ErrorEquals: [States.ALL], IntervalSeconds: 2, MaxAttempts: 3, BackoffRate: 2, JitterStrategy: FULL}
+            Catch: [{ErrorEquals: [States.ALL], ResultPath: $.error, Next: RecordFailure}]
+            Next: Finalize
+          Finalize:
+            Type: Task
+            Resource: arn:aws:states:::lambda:invoke
+            Parameters: {FunctionName: !GetAtt WorkflowFunction.Arn, Payload: {"scanId.$": "$.scanId", step: finalize}}
+            OutputPath: $.Payload
+            Retry:
+              - {ErrorEquals: [ConflictError], MaxAttempts: 0}
+              - {ErrorEquals: [States.ALL], IntervalSeconds: 2, MaxAttempts: 3, BackoffRate: 2, JitterStrategy: FULL}
+            Catch: [{ErrorEquals: [States.ALL], ResultPath: $.error, Next: RecordFailure}]
+            End: true
+          RecordFailure:
+            Type: Task
+            Resource: arn:aws:states:::lambda:invoke
+            Parameters: {FunctionName: !GetAtt WorkflowFunction.Arn, Payload: {"scanId.$": "$.scanId", step: fail}}
+            Retry:
+              - {ErrorEquals: [ConflictError], MaxAttempts: 0}
+              - {ErrorEquals: [States.ALL], IntervalSeconds: 2, MaxAttempts: 3, BackoffRate: 2, JitterStrategy: FULL}
+            Next: Failed
+          Failed: {Type: Fail, Error: ScanFailed, Cause: The failure was recorded on the scan}
       Policies:
         - LambdaInvokePolicy: {FunctionName: !Ref WorkflowFunction}
         - LambdaInvokePolicy: {FunctionName: !Ref InferenceFunction}
@@ -257,7 +259,24 @@ Resources:
       EventBusName: !Ref ScanEventBus
       EventPattern: {source: [trustgraph.scans], detail-type: [ScanRequested]}
       State: ENABLED
-      Targets: [{Id: ScanWorkflow, Arn: !Ref ScanStateMachine, RoleArn: !GetAtt EventBridgeWorkflowRole.Arn, InputPath: "$.detail"}]
+      Targets:
+        - Id: ScanWorkflow
+          Arn: !Ref ScanStateMachine
+          RoleArn: !GetAtt EventBridgeWorkflowRole.Arn
+          InputPath: "$.detail"
+          RetryPolicy: {MaximumRetryAttempts: 8, MaximumEventAgeInSeconds: 3600}
+          DeadLetterConfig: {Arn: !GetAtt UndeliveredScans.Arn}
+  UndeliveredScans:
+    Type: AWS::SQS::Queue
+    Properties: {MessageRetentionPeriod: 1209600, SqsManagedSseEnabled: true}
+  UndeliveredScansPolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues: [!Ref UndeliveredScans]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - {Effect: Allow, Principal: {Service: events.amazonaws.com}, Action: "sqs:SendMessage", Resource: !GetAtt UndeliveredScans.Arn, Condition: {ArnEquals: {"aws:SourceArn": !GetAtt ScanRequestedRule.Arn}}}
   EventBridgeWorkflowRole:
     Type: AWS::IAM::Role
     Properties:
@@ -270,11 +289,14 @@ Resources:
     Type: AWS::Cognito::UserPool
     Properties:
       UserPoolName: !Sub "trustgraph-${StageName}"
+      AdminCreateUserConfig: {AllowAdminCreateUserOnly: true}
       AutoVerifiedAttributes: [email]
       UsernameAttributes: [email]
       MfaConfiguration: OPTIONAL
       EnabledMfas: [SOFTWARE_TOKEN_MFA]
       Policies: {PasswordPolicy: {MinimumLength: 12, RequireLowercase: true, RequireNumbers: true, RequireSymbols: true, RequireUppercase: true}}
+  AnalystGroup: {Type: AWS::Cognito::UserPoolGroup, Properties: {GroupName: analyst, UserPoolId: !Ref UserPool, Description: May scan and decide cases}}
+  AuditorGroup: {Type: AWS::Cognito::UserPoolGroup, Properties: {GroupName: auditor, UserPoolId: !Ref UserPool, Description: Read-only access to cases and the audit trail}}
   UserPoolClient:
     Type: AWS::Cognito::UserPoolClient
     Properties:
@@ -318,7 +340,11 @@ Resources:
       BucketEncryption: {ServerSideEncryptionConfiguration: [{ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}}]}
       PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
       VersioningConfiguration: {Status: Enabled}
-      LifecycleConfiguration: {Rules: [{Id: expire-demo-inputs, Status: Enabled, Prefix: sanitized-inputs/, ExpirationInDays: 7, NoncurrentVersionExpiration: {NoncurrentDays: 7}}]}
+      LifecycleConfiguration:
+        Rules:
+          - {Id: expire-inputs, Status: Enabled, Prefix: scans/input/, ExpirationInDays: 7, NoncurrentVersionExpiration: {NoncurrentDays: 7}}
+          - {Id: expire-windows, Status: Enabled, Prefix: scans/window/, ExpirationInDays: 7, NoncurrentVersionExpiration: {NoncurrentDays: 7}}
+          - {Id: expire-analyses, Status: Enabled, Prefix: scans/analysis/, ExpirationInDays: 7, NoncurrentVersionExpiration: {NoncurrentDays: 7}}
   ArtifactBucketPolicy:
     Type: AWS::S3::BucketPolicy
     Properties:
@@ -365,6 +391,33 @@ Resources:
       EvaluationPeriods: 1
       Threshold: 1
       ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref "AWS::NoValue"]
+  UndeliveredScansAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Scan requests EventBridge could not deliver to the workflow
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions: [{Name: QueueName, Value: !GetAtt UndeliveredScans.QueueName}]
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref "AWS::NoValue"]
+  ScoreDriftAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Scores no longer look like validation data (population stability index above 0.2)
+      Namespace: TrustGraph
+      MetricName: ScoreDriftPsi
+      Statistic: Average
+      Period: 86400
+      EvaluationPeriods: 1
+      Threshold: 0.2
+      ComparisonOperator: GreaterThanThreshold
       TreatMissingData: notBreaching
       AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref "AWS::NoValue"]
 

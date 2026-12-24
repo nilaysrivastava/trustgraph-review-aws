@@ -39,8 +39,8 @@
         "cloudformation:UpdateTerminationProtection"
       ],
       "Resource": [
-        "arn:aws:cloudformation:ap-south-1:052795572090:stack/trustgraph-dev/*",
-        "arn:aws:cloudformation:ap-south-1:052795572090:changeSet/*/*"
+        "arn:aws:cloudformation:ap-south-1:ACCOUNT_ID:stack/trustgraph-dev/*",
+        "arn:aws:cloudformation:ap-south-1:ACCOUNT_ID:changeSet/*/*"
       ]
     },
     {
@@ -70,10 +70,9 @@
         "iam:ListRolePolicies",
         "iam:AttachRolePolicy",
         "iam:DetachRolePolicy",
-        "iam:ListAttachedRolePolicies",
-        "iam:PassRole"
+        "iam:ListAttachedRolePolicies"
       ],
-      "Resource": "arn:aws:iam::052795572090:role/trustgraph-dev-*"
+      "Resource": "arn:aws:iam::ACCOUNT_ID:role/trustgraph-dev-*"
     },
     {
       "Sid": "ManageLambdaFunctions",
@@ -93,7 +92,7 @@
         "lambda:UntagResource",
         "lambda:ListTags"
       ],
-      "Resource": "arn:aws:lambda:ap-south-1:052795572090:function:trustgraph-dev-*"
+      "Resource": "arn:aws:lambda:ap-south-1:ACCOUNT_ID:function:trustgraph-dev-*"
     },
     {
       "Sid": "ManageInferenceRepository",
@@ -120,7 +119,7 @@
         "ecr:ListImages",
         "ecr:BatchDeleteImage"
       ],
-      "Resource": "arn:aws:ecr:ap-south-1:052795572090:repository/trustgraph-inference-dev"
+      "Resource": "arn:aws:ecr:ap-south-1:ACCOUNT_ID:repository/trustgraph-inference-dev"
     },
     {
       "Sid": "AuthenticateToEcr",
@@ -203,9 +202,15 @@
         "cognito-idp:AdminDeleteUser",
         "cognito-idp:AdminGetUser",
         "cognito-idp:AdminSetUserPassword",
-        "cognito-idp:ListUsers"
+        "cognito-idp:ListUsers",
+        "cognito-idp:CreateGroup",
+        "cognito-idp:DeleteGroup",
+        "cognito-idp:GetGroup",
+        "cognito-idp:UpdateGroup",
+        "cognito-idp:AdminAddUserToGroup",
+        "cognito-idp:AdminRemoveUserFromGroup"
       ],
-      "Resource": "arn:aws:cognito-idp:ap-south-1:052795572090:userpool/*"
+      "Resource": "arn:aws:cognito-idp:ap-south-1:ACCOUNT_ID:userpool/*"
     },
     {
       "Sid": "ManageApplicationTable",
@@ -223,7 +228,7 @@
         "dynamodb:UntagResource",
         "dynamodb:ListTagsOfResource"
       ],
-      "Resource": "arn:aws:dynamodb:ap-south-1:052795572090:table/trustgraph-dev-*"
+      "Resource": "arn:aws:dynamodb:ap-south-1:ACCOUNT_ID:table/trustgraph-dev-*"
     },
     {
       "Sid": "ManageEventBridge",
@@ -245,8 +250,8 @@
         "events:ListTagsForResource"
       ],
       "Resource": [
-        "arn:aws:events:ap-south-1:052795572090:event-bus/trustgraph-scans-dev",
-        "arn:aws:events:ap-south-1:052795572090:rule/trustgraph-scans-dev/trustgraph-dev-*"
+        "arn:aws:events:ap-south-1:ACCOUNT_ID:event-bus/trustgraph-scans-dev",
+        "arn:aws:events:ap-south-1:ACCOUNT_ID:rule/trustgraph-scans-dev/trustgraph-dev-*"
       ]
     },
     {
@@ -261,7 +266,7 @@
         "states:UntagResource",
         "states:ListTagsForResource"
       ],
-      "Resource": "arn:aws:states:ap-south-1:052795572090:stateMachine:trustgraph-dev-*"
+      "Resource": "arn:aws:states:ap-south-1:ACCOUNT_ID:stateMachine:trustgraph-dev-*"
     },
     {
       "Sid": "ManageApplicationLogs",
@@ -280,8 +285,8 @@
         "logs:ListTagsForResource"
       ],
       "Resource": [
-        "arn:aws:logs:ap-south-1:052795572090:log-group:/aws/lambda/trustgraph-dev-*",
-        "arn:aws:logs:ap-south-1:052795572090:log-group:/aws/vendedlogs/states/trustgraph-dev*"
+        "arn:aws:logs:ap-south-1:ACCOUNT_ID:log-group:/aws/lambda/trustgraph-dev-*",
+        "arn:aws:logs:ap-south-1:ACCOUNT_ID:log-group:/aws/vendedlogs/states/trustgraph-dev*"
       ]
     },
     {
@@ -309,7 +314,7 @@
         "cloudwatch:UntagResource",
         "cloudwatch:ListTagsForResource"
       ],
-      "Resource": "arn:aws:cloudwatch:ap-south-1:052795572090:alarm:trustgraph-dev-*"
+      "Resource": "arn:aws:cloudwatch:ap-south-1:ACCOUNT_ID:alarm:trustgraph-dev-*"
     },
     {
       "Sid": "ManageNamedSecretsWithoutReadingValues",
@@ -320,8 +325,8 @@
         "secretsmanager:TagResource"
       ],
       "Resource": [
-        "arn:aws:secretsmanager:ap-south-1:052795572090:secret:trustgraph/dev/webhook-signing-*",
-        "arn:aws:secretsmanager:ap-south-1:052795572090:secret:trustgraph/dev/tokenization-hmac-*"
+        "arn:aws:secretsmanager:ap-south-1:ACCOUNT_ID:secret:trustgraph/dev/webhook-signing-*",
+        "arn:aws:secretsmanager:ap-south-1:ACCOUNT_ID:secret:trustgraph/dev/tokenization-hmac-*"
       ]
     },
     {
@@ -346,6 +351,49 @@
         "amplify:ListTagsForResource"
       ],
       "Resource": "*"
+    },
+    {
+      "Sid": "PassStackRolesToTheirServices",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": "arn:aws:iam::ACCOUNT_ID:role/trustgraph-dev-*",
+      "Condition": {
+        "StringEquals": {
+          "iam:PassedToService": [
+            "lambda.amazonaws.com",
+            "states.amazonaws.com",
+            "events.amazonaws.com"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "ManageStackPolicies",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreatePolicy",
+        "iam:DeletePolicy",
+        "iam:GetPolicy",
+        "iam:GetPolicyVersion",
+        "iam:ListPolicyVersions",
+        "iam:CreatePolicyVersion",
+        "iam:DeletePolicyVersion"
+      ],
+      "Resource": "arn:aws:iam::ACCOUNT_ID:policy/trustgraph-dev-*"
+    },
+    {
+      "Sid": "ManageDeadLetterQueue",
+      "Effect": "Allow",
+      "Action": [
+        "sqs:CreateQueue",
+        "sqs:DeleteQueue",
+        "sqs:GetQueueAttributes",
+        "sqs:SetQueueAttributes",
+        "sqs:TagQueue",
+        "sqs:UntagQueue",
+        "sqs:ListQueueTags"
+      ],
+      "Resource": "arn:aws:sqs:ap-south-1:ACCOUNT_ID:trustgraph-dev-*"
     }
   ]
 }

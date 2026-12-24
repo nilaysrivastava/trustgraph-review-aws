@@ -1,0 +1,2 @@
+-r ../backend/requirements.txt
+numpy==2.5.5

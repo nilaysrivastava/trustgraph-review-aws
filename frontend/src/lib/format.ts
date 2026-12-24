@@ -6,6 +6,7 @@ export function formatDate(value: string): string {
 }
 
 export function formatScore(value: number): string {
+  if (value > 0 && value < 0.01) return "<1%";
   return `${Math.round(value * 100)}%`;
 }
 

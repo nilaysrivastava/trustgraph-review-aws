@@ -1,17 +1,25 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
+from functools import cache
 from typing import Any
 
-from model_pipeline.online import OnlineInference
+from backend.repositories.aws import AwsRepository
+from backend.services.scans import ScanPipeline
+from model_pipeline.analysis import analyze
+from model_pipeline.serving import RiskModel
 
-_model = OnlineInference(Path(os.getenv("MODEL_BUNDLE_PATH", "/var/task/model_pipeline/artifacts/v1")))
+# Loaded once per container, during Lambda's init phase.
+_model = RiskModel()
+
+
+@cache
+def _pipeline() -> ScanPipeline:
+    return ScanPipeline(AwsRepository(os.environ["TABLE_NAME"], os.environ["ARTIFACT_BUCKET"]))
 
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     del context
-    events = event.get("events")
-    if not isinstance(events, list) or not 1 <= len(events) <= 500:
-        raise ValueError("A bounded sanitized event list is required")
-    return {"modelVersion": _model.bundle.state["modelVersion"], "predictions": _model.predict(events)}
+    scan_id = str(event["scanId"])
+    _pipeline().score(scan_id, lambda events, history: analyze(_model, events, history))
+    return {"scanId": scan_id}

@@ -8,7 +8,7 @@ test("case filters persist in the URL and cursor pagination stays server-side", 
   const requests: string[] = [];
   await page.route("http://127.0.0.1:3001/v1/cases**", (route) => { requests.push(route.request().url()); return json(route, { items: [caseRecord], nextCursor: "next-case" }); });
   await page.goto("/cases");
-  await expect(page.getByText("account-01")).toBeVisible();
+  await expect(page.getByText(/led by account-01/)).toBeVisible();
   await page.getByLabel("Status").selectOption("resolved");
   await page.getByLabel("Score band").selectOption("high");
   await page.getByRole("button", { name: /apply/i }).click();

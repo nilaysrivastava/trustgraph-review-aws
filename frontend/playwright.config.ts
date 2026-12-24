@@ -16,7 +16,7 @@ export default defineConfig({
   ],
   webServer: [
     {
-      command: "python3.12 -m scripts.local_api --port 3001",
+      command: `${process.env.PYTHON ?? "python3.12"} -m scripts.local_api --port 3001`,
       cwd: "..",
       url: "http://127.0.0.1:3001/health",
       reuseExistingServer: true,

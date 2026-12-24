@@ -1,0 +1,303 @@
+{
+  "architecture": "2-layer relational GraphSAGE, 24 hidden units, hub-damped mean aggregation, jumping-knowledge readout",
+  "calibration": {
+    "fittedOn": "validation",
+    "intercept": -0.6403544931058188,
+    "slope": 0.6973064488595159
+  },
+  "calibrationErrorOnTest": 0.00392912335197597,
+  "features": [
+    "log_event_count",
+    "log_distinct_devices",
+    "log_distinct_cards",
+    "log_distinct_beneficiaries",
+    "log_mean_amount",
+    "amount_variation",
+    "log_active_hours",
+    "log_co_users_device",
+    "log_co_users_card",
+    "log_co_users_vpa",
+    "log_co_users_contact",
+    "log_co_users_email",
+    "log_co_users_ip",
+    "log_co_users_beneficiary",
+    "strong_relations_shared",
+    "max_pair_overlap",
+    "shared_burst_rate"
+  ],
+  "lanes": {
+    "cases_as_served": {
+      "falseAlarmRate": 0.017301414581066377,
+      "precision": 0.7768421052631579,
+      "recall": 0.7355481727574751,
+      "ringRecall": 0.8127659574468085
+    },
+    "known_pattern": {
+      "falseAlarmRate": 0.017301414581066377,
+      "precision": 0.776685393258427,
+      "recall": 0.7348837209302326,
+      "ringRecall": 0.8085106382978723
+    },
+    "novel_structure": {
+      "falseAlarmRate": 0.004896626768226333,
+      "precision": 0.8584905660377359,
+      "recall": 0.3627906976744186,
+      "ringRecall": 0.4425531914893617
+    }
+  },
+  "modelVersion": "relational-sage-v2",
+  "normalization": {
+    "fittedOn": "train",
+    "mean": [
+      1.3435180232597996,
+      0.7635625126282325,
+      0.786407353553796,
+      1.2171302368553039,
+      6.688442076269553,
+      0.5131401604134176,
+      2.3000844770344733,
+      0.32363672940129307,
+      0.2095697030613075,
+      0.015036687856345266,
+      0.0749871369403282,
+      0.039805527357430745,
+      2.672601864877165,
+      3.401185430455733,
+      0.4446844967592937,
+      1.3353944721746256,
+      0.030565684946225816
+    ],
+    "std": [
+      0.5533535823523997,
+      0.2885172921174264,
+      0.3043641801629967,
+      0.4755629710176382,
+      0.8521984616490098,
+      0.43560387691664354,
+      2.050050537790446,
+      0.6998096096388603,
+      0.5282796132234688,
+      0.16411643275700835,
+      0.3089814703733964,
+      0.25549401777307046,
+      1.5396569369215634,
+      1.5911512468295268,
+      0.7128697882402227,
+      1.0515549287740882,
+      0.14239822906913835
+    ]
+  },
+  "novelty": {
+    "fittedOn": "legitimate training accounts",
+    "policy": "0.5% false alarms on legitimate validation accounts",
+    "threshold": 13.262671492812808
+  },
+  "referenceScores": [
+    0.9245960502692998,
+    0.012481832948619305,
+    0.0036761562793878773,
+    0.002222792168932205,
+    0.0018808241429426348,
+    0.0017098401299478498,
+    0.0018808241429426348,
+    0.002222792168932205,
+    0.0029067282209113447,
+    0.04642215952808412
+  ],
+  "relations": [
+    "device",
+    "card",
+    "vpa",
+    "contact",
+    "email",
+    "ip",
+    "beneficiary"
+  ],
+  "results": {
+    "logistic_graph_features": {
+      "flagRateByScenario": {
+        "assisted_shop": 0.046189376443418015,
+        "card_ring": 0.08,
+        "dense_collusion": 0.24696356275303644,
+        "device_farm": 0.05963302752293578,
+        "family": 0.00398406374501992,
+        "individual": 0.0,
+        "lone_actor": 0.0,
+        "mule_fan_in": 0.6789473684210526,
+        "shared_workplace": 0.0,
+        "small_business": 0.024045261669024046,
+        "synthetic_identity": 0.4385026737967914
+      },
+      "prAuc": 0.4668714297448685,
+      "prAuc95": [
+        0.4106602046083153,
+        0.5187590545050106
+      ],
+      "precision": 0.7495256166982922,
+      "recall": 0.26245847176079734,
+      "ringRecall": 0.28085106382978725,
+      "validationPrAuc": 0.5095406937822025
+    },
+    "relational_sage": {
+      "flagRateByScenario": {
+        "assisted_shop": 0.03117782909930716,
+        "card_ring": 0.7885714285714286,
+        "dense_collusion": 0.7692307692307693,
+        "device_farm": 0.7201834862385321,
+        "family": 0.029880478087649404,
+        "individual": 0.012126627521062036,
+        "lone_actor": 0.023809523809523808,
+        "mule_fan_in": 0.7894736842105263,
+        "shared_workplace": 0.002081887578070784,
+        "small_business": 0.019801980198019802,
+        "synthetic_identity": 0.8823529411764706
+      },
+      "prAuc": 0.8071599659202815,
+      "prAuc95": [
+        0.7736683010166238,
+        0.835635346798716
+      ],
+      "precision": 0.776685393258427,
+      "recall": 0.7348837209302326,
+      "ringRecall": 0.8085106382978723,
+      "validationPrAuc": 0.8339183626953665
+    },
+    "rule_shared_strong_identifier": {
+      "flagRateByScenario": {
+        "assisted_shop": 0.009237875288683603,
+        "card_ring": 0.03428571428571429,
+        "dense_collusion": 0.024291497975708502,
+        "device_farm": 0.0,
+        "family": 0.0,
+        "individual": 0.0,
+        "lone_actor": 0.0,
+        "mule_fan_in": 0.0,
+        "shared_workplace": 0.0,
+        "small_business": 0.0,
+        "synthetic_identity": 0.040106951871657755
+      },
+      "prAuc": 0.18266161946605033,
+      "prAuc95": [
+        0.1502804729474766,
+        0.21844594202157452
+      ],
+      "precision": 0.673469387755102,
+      "recall": 0.021926910299003323,
+      "ringRecall": 0.0,
+      "validationPrAuc": 0.19832146538844392
+    },
+    "trees_graph_and_neighbour_features": {
+      "flagRateByScenario": {
+        "assisted_shop": 0.020785219399538105,
+        "card_ring": 0.7742857142857142,
+        "dense_collusion": 0.7611336032388664,
+        "device_farm": 0.7522935779816514,
+        "family": 0.03098716246126605,
+        "individual": 0.003957110033188665,
+        "lone_actor": 0.0,
+        "mule_fan_in": 0.7789473684210526,
+        "shared_workplace": 0.0006939625260235947,
+        "small_business": 0.02263083451202263,
+        "synthetic_identity": 0.8850267379679144
+      },
+      "prAuc": 0.8170356443842707,
+      "prAuc95": [
+        0.7897149206667248,
+        0.8440163525059954
+      ],
+      "precision": 0.8205510052122115,
+      "recall": 0.7322259136212624,
+      "ringRecall": 0.825531914893617,
+      "validationPrAuc": 0.8403650568189118
+    },
+    "trees_own_activity_only": {
+      "flagRateByScenario": {
+        "assisted_shop": 0.006928406466512702,
+        "card_ring": 0.14285714285714285,
+        "dense_collusion": 0.06882591093117409,
+        "device_farm": 0.08256880733944955,
+        "family": 0.004648074369189907,
+        "individual": 0.00038294613224406433,
+        "lone_actor": 0.015873015873015872,
+        "mule_fan_in": 0.010526315789473684,
+        "shared_workplace": 0.00034698126301179735,
+        "small_business": 0.0049504950495049506,
+        "synthetic_identity": 0.10962566844919786
+      },
+      "prAuc": 0.2855623861879593,
+      "prAuc95": [
+        0.25137370200862535,
+        0.3178117248596475
+      ],
+      "precision": 0.7471264367816092,
+      "recall": 0.08637873754152824,
+      "ringRecall": 0.00425531914893617,
+      "validationPrAuc": 0.29287200449485434
+    }
+  },
+  "sageMinusTreesPrAuc95": [
+    -0.028385545903367896,
+    0.0057948181857396
+  ],
+  "seed": 17092026,
+  "seedPrAuc": [
+    0.7977393922636151,
+    0.8071599659202815,
+    0.8023411882022525
+  ],
+  "splits": {
+    "test": {
+      "accounts": 19885,
+      "fraudRate": 0.07568518984158913,
+      "worlds": 80
+    },
+    "train": {
+      "accounts": 40269,
+      "fraudRate": 0.07859643894807421,
+      "worlds": 160
+    },
+    "validation": {
+      "accounts": 11697,
+      "fraudRate": 0.07779772591262717,
+      "worlds": 50
+    }
+  },
+  "syntheticOnly": true,
+  "threshold": {
+    "policy": "highest recall with precision >= 0.8",
+    "selectedOn": "validation",
+    "value": 0.10036954216577723
+  },
+  "trainedWith": {
+    "numpy": "2.5.5",
+    "python": "3.12.4",
+    "torch": "2.16.0"
+  },
+  "unseenFraudRecall": {
+    "card_ring": {
+      "boosted_trees": 0.15142857142857144,
+      "relational_sage": 0.0,
+      "sage_plus_novelty_as_served": 0.11714285714285715
+    },
+    "dense_collusion": {
+      "boosted_trees": 0.20647773279352227,
+      "relational_sage": 0.024291497975708502,
+      "sage_plus_novelty_as_served": 0.32388663967611336
+    },
+    "device_farm": {
+      "boosted_trees": 0.10091743119266056,
+      "relational_sage": 0.05963302752293578,
+      "sage_plus_novelty_as_served": 0.05963302752293578
+    },
+    "mule_fan_in": {
+      "boosted_trees": 0.015789473684210527,
+      "relational_sage": 0.031578947368421054,
+      "sage_plus_novelty_as_served": 0.6157894736842106
+    },
+    "synthetic_identity": {
+      "boosted_trees": 0.0855614973262032,
+      "relational_sage": 0.01871657754010695,
+      "sage_plus_novelty_as_served": 0.732620320855615
+    }
+  }
+}

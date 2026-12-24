@@ -4,35 +4,27 @@ import hashlib
 import hmac
 import time
 
-from backend.repositories.base import Repository
-
 
 class WebhookError(ValueError):
     pass
 
 
-def verify_and_claim(
-    repository: Repository,
-    *,
-    body: bytes,
-    signature: str,
-    timestamp: str,
-    event_id: str,
-    secret: bytes,
-    now_epoch: int | None = None,
-    tolerance_seconds: int = 300,
+def sign(secret: bytes, *, timestamp: str, event_id: str, body: bytes) -> str:
+    """The event ID is signed too. Otherwise a captured request could be replayed under a fresh ID."""
+    return hmac.new(secret, f"{timestamp}.{event_id}.".encode() + body, hashlib.sha256).hexdigest()
+
+
+def verify(
+    *, body: bytes, signature: str, timestamp: str, event_id: str, secret: bytes, now: int | None = None, tolerance_seconds: int = 300
 ) -> None:
-    now_value = int(time.time()) if now_epoch is None else now_epoch
-    if not event_id or len(event_id) > 128:
-        raise WebhookError("A bounded webhook event ID is required")
+    if not 1 <= len(event_id) <= 128 or "." in event_id:
+        raise WebhookError("A webhook event ID of 1 to 128 characters without dots is required")
     try:
-        timestamp_value = int(timestamp)
+        sent_at = int(timestamp)
     except ValueError as error:
         raise WebhookError("Invalid webhook timestamp") from error
-    if abs(now_value - timestamp_value) > tolerance_seconds:
+    if abs((int(time.time()) if now is None else now) - sent_at) > tolerance_seconds:
         raise WebhookError("Webhook timestamp is outside the replay window")
-    expected = hmac.new(secret, timestamp.encode() + b"." + body, hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(expected, signature):
+    expected = sign(secret, timestamp=timestamp, event_id=event_id, body=body)
+    if not hmac.compare_digest(expected.encode(), signature.encode()):
         raise WebhookError("Webhook signature is invalid")
-    if not repository.claim_idempotency(event_id, now_value + 86_400):
-        raise WebhookError("Webhook event is a replay or duplicate")

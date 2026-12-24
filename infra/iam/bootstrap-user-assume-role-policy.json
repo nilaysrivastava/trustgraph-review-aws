@@ -5,7 +5,7 @@
       "Sid": "AssumeTrustGraphDeploymentRole",
       "Effect": "Allow",
       "Action": "sts:AssumeRole",
-      "Resource": "arn:aws:iam::052795572090:role/TrustGraphDeploymentRole"
+      "Resource": "arn:aws:iam::ACCOUNT_ID:role/TrustGraphDeploymentRole"
     }
   ]
 }

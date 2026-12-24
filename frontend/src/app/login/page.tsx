@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { FormEvent, Suspense, useEffect, useState } from "react";
 
 import { useAuth } from "@/lib/auth";
+import { safeRedirect } from "@/lib/redirect";
 
 type Mode = "signin" | "request-reset" | "confirm-reset";
 
@@ -25,7 +26,7 @@ function LoginContent() {
   const [error, setError] = useState<string>();
 
   useEffect(() => {
-    if (auth.status === "authenticated") router.replace(search.get("next") || "/dashboard");
+    if (auth.status === "authenticated") router.replace(safeRedirect(search.get("next")));
   }, [auth.status, router, search]);
 
   async function submit(event: FormEvent) {
@@ -52,7 +53,7 @@ function LoginContent() {
         <form onSubmit={submit} className="form-stack">
           <label>Email address<input type="email" autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} required /></label>
           {mode === "confirm-reset" ? <label>Confirmation code<input inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(event) => setCode(event.target.value)} required /></label> : null}
-          {mode !== "request-reset" ? <label>{mode === "signin" ? "Password" : "New password"}<input type="password" autoComplete={mode === "signin" ? "current-password" : "new-password"} minLength={8} value={password} onChange={(event) => setPassword(event.target.value)} required /></label> : null}
+          {mode !== "request-reset" ? <label>{mode === "signin" ? "Password" : "New password"}<input type="password" autoComplete={mode === "signin" ? "current-password" : "new-password"} minLength={mode === "signin" ? 1 : 12} value={password} onChange={(event) => setPassword(event.target.value)} required /></label> : null}
           <button className="button primary full" disabled={busy || auth.status === "configuration_error"} type="submit">{busy ? "Please wait…" : mode === "signin" ? "Sign in" : mode === "request-reset" ? "Send reset code" : "Update password"} <ArrowRight size={16} aria-hidden="true" /></button>
         </form>
         <button className="text-button" type="button" onClick={() => { setMode(mode === "signin" ? "request-reset" : "signin"); setError(undefined); }}>{mode === "signin" ? "Forgot your password?" : "Return to sign in"}</button>

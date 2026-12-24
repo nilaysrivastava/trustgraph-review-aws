@@ -1,6 +1,9 @@
--r requirements.txt
-pytest==8.4.2
-ruff==0.14.10
+-r ../inference/requirements.txt
+hypothesis
+moto[dynamodb,events,s3,secretsmanager]
 mypy==1.18.2
-types-PyYAML==6.0.12.20250915
+pytest==8.4.2
+pytest-cov
 PyYAML==6.0.3
+ruff==0.14.10
+types-PyYAML==6.0.12.20250915
