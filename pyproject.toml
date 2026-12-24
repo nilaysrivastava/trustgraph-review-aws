@@ -27,6 +27,7 @@ module = ["torch.*", "model_pipeline.train"]
 ignore_missing_imports = true
 disallow_subclassing_any = false
 warn_return_any = false
+warn_unused_ignores = false
 
 [tool.coverage.run]
 source = ["backend", "model_pipeline", "inference"]

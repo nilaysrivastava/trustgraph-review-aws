@@ -85,7 +85,7 @@ def test_ring_split_across_two_scans_is_still_found(call: Call) -> None:
     halves = [[event for event in events if event["accountAlias"] in pair] for pair in ({"mule-0", "mule-1"}, {"mule-2", "mule-3"})]
     _, first = call("POST", "/v1/scans", {"source": "test", "events": halves[0]})
     assert first["caseIds"] == []
-    _, second = call("POST", "/v1/scans", {"source": "test", "events": halves[1]}, headers={"x-idempotency-key": "second-half-01"})
+    _, second = call("POST", "/v1/scans", {"source": "test", "events": halves[1]}, headers={"x-idempotency-key": "other-upload"})
     _, case = call("GET", f"/v1/cases/{second['caseIds'][0]}")
     assert sorted(case["members"]) == ["account-001", "account-002", "history-001", "history-002"]
 
