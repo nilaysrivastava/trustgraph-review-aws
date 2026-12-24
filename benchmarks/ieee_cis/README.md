@@ -19,7 +19,7 @@ None of this is in the app. It needs columns that the app does not collect.
 - Split by time: settings were chosen on weeks 0 to 18, then weeks 20 to 25 were scored (79,096 account-weeks, 2.8% fraud).
 - A confirmed fraud counts as known only 30 days after the payment. No label from the test weeks is used, except in the row marked \*.
 - Ranges are 95% intervals from resampling cards, so payments on one card stay together.
-- Runs used Kaggle notebooks on 2026-12-24. Every number here is in [`results/`](results), which holds totals only.
+- Runs used a [public Kaggle notebook](https://www.kaggle.com/code/nilayy21/notebook55c43fc11b) on 2026-12-24. Every number here is in [`results/`](results), which holds totals only.
 
 ## Test 1: the graph model
 
@@ -99,4 +99,27 @@ The delayed-fraud idea follows [ATLAS](https://arxiv.org/abs/2509.20339). Nothin
 ## Data and code
 
 The dataset is for non-commercial use and may not be passed on, so no payment, account or per-row score is in this repository. Anyone can get
-it from Kaggle after accepting the competition rules. The benchmark code is not published here yet.
+it from Kaggle after accepting the competition rules.
+
+| File | Does |
+|---|---|
+| `real_data.py` | Test 1: graph model, baselines and shuffled-link control |
+| `followup.py` | Test 1: the later control tests |
+| `evidence_model.py` | Time-safe features, and the first tuning round |
+| `round_two.py` | Second tuning round, with CatBoost and TabM |
+| `final_test.py` | Test 2, with frozen settings |
+| `notebook.py` | Packs the scripts into one Kaggle notebook |
+| `test_benchmark.py` | Checks that no feature sees the future or a label younger than 30 days |
+
+Check the code on made-up rows, from the repository root:
+
+```bash
+pip install -r benchmarks/ieee_cis/requirements.txt
+python -m pytest benchmarks/ieee_cis
+```
+
+Repeat a test on the real data (about 25 minutes on a free Kaggle GPU): run `python benchmarks/ieee_cis/notebook.py final_test.py out.ipynb`,
+import the notebook into Kaggle, attach the competition data, and run it.
+
+The scripts are the ones that produced these results. Only formatting, command-line arguments and one loop were tidied afterwards; the features
+they compute are identical. The code in this folder is under the [Apache 2.0 licence](LICENSE).

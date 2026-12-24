@@ -32,5 +32,5 @@ This project must not be submitted to the hackathon until the organizers confirm
 - Runtime/development libraries used in Phase 1: boto3, botocore, Pydantic, pytest, Ruff, mypy, PyYAML, and their transitive dependencies under their respective package licences.
 - AWS Lambda Python 3.12 public base image is referenced by the inference Dockerfile.
 - All Phase 1 data and the shipped model artifacts are generated locally from the new synthetic generator; the application uses no external dataset or model weights.
-- 2026-12-24 — methods were separately tested on the public IEEE-CIS Fraud Detection dataset (Kaggle, provided by Vesta). Only total scores are recorded, in `benchmarks/ieee_cis`. The dataset may not be passed on and is not in this repository, and nothing trained on it is shipped.
+- 2026-12-24 — methods were separately tested on the public IEEE-CIS Fraud Detection dataset (Kaggle, provided by Vesta). Only the test code and total scores are recorded, in `benchmarks/ieee_cis`. The dataset may not be passed on and is not in this repository, and nothing trained on it is shipped.
 - Phase 2 frontend and test dependencies are recorded in `ATTRIBUTIONS.md` and locked in `frontend/package-lock.json`. The visual system, copy, CSS, diagrams, and synthetic browser fixtures were authored for this repository; no external media or prior-project assets were used.

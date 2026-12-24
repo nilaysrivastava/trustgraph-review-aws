@@ -15,8 +15,8 @@ dev: ## API on :3001 and web app on :3100, in-memory storage, any email and pass
 check: python-check python-test frontend-check infra-check
 
 python-check:
-	$(PYTHON) -m ruff format --check backend model_pipeline inference scripts
-	$(PYTHON) -m ruff check backend model_pipeline inference scripts
+	$(PYTHON) -m ruff format --check backend model_pipeline inference scripts benchmarks
+	$(PYTHON) -m ruff check backend model_pipeline inference scripts benchmarks
 	$(PYTHON) -m mypy
 
 python-test:

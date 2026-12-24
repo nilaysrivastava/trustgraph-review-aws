@@ -1,0 +1,6 @@
+-r ../../model_pipeline/requirements-train.txt
+catboost==1.2.10
+numexpr==2.14.2
+pandas==3.1.2
+pytest==8.4.2
+xgboost==3.5.0
