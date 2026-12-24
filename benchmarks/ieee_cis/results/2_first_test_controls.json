@@ -1,0 +1,102 @@
+{
+ "results": {
+  "own_activity": {
+   "prAuc": 0.1772,
+   "prAuc95": [
+    0.1415,
+    0.2145
+   ],
+   "prAucNewAccounts": 0.2156
+  },
+  "own_plus_graph": {
+   "prAuc": 0.3094,
+   "prAuc95": [
+    0.2618,
+    0.3569
+   ],
+   "prAucNewAccounts": 0.352
+  },
+  "own_plus_shuffled_graph": {
+   "prAuc": 0.1811,
+   "prAuc95": [
+    0.1476,
+    0.2202
+   ],
+   "prAucNewAccounts": 0.2155
+  },
+  "basic_columns": {
+   "prAuc": 0.3799,
+   "prAuc95": [
+    0.3388,
+    0.4283
+   ],
+   "prAucNewAccounts": 0.4193
+  },
+  "basic_plus_graph": {
+   "prAuc": 0.4031,
+   "prAuc95": [
+    0.3546,
+    0.4531
+   ],
+   "prAucNewAccounts": 0.4417
+  },
+  "basic_plus_shuffled_graph": {
+   "prAuc": 0.3572,
+   "prAuc95": [
+    0.3114,
+    0.4056
+   ],
+   "prAucNewAccounts": 0.4038
+  }
+ },
+ "paired95": {
+  "own_plus_graph - own_activity": [
+   0.1099,
+   0.1547
+  ],
+  "own_plus_graph - own_activity:new": [
+   0.115,
+   0.158
+  ],
+  "own_plus_shuffled_graph - own_activity": [
+   -0.0034,
+   0.0134
+  ],
+  "own_plus_shuffled_graph - own_activity:new": [
+   -0.01,
+   0.0114
+  ],
+  "own_plus_graph - own_plus_shuffled_graph": [
+   0.1063,
+   0.1502
+  ],
+  "own_plus_graph - own_plus_shuffled_graph:new": [
+   0.1082,
+   0.1601
+  ],
+  "basic_plus_graph - basic_columns": [
+   0.0079,
+   0.0409
+  ],
+  "basic_plus_graph - basic_columns:new": [
+   0.0071,
+   0.0396
+  ],
+  "basic_plus_shuffled_graph - basic_columns": [
+   -0.0316,
+   -0.0149
+  ],
+  "basic_plus_shuffled_graph - basic_columns:new": [
+   -0.0235,
+   -0.0079
+  ],
+  "basic_plus_graph - basic_plus_shuffled_graph": [
+   0.0321,
+   0.0611
+  ],
+  "basic_plus_graph - basic_plus_shuffled_graph:new": [
+   0.0232,
+   0.0551
+  ]
+ }
+}

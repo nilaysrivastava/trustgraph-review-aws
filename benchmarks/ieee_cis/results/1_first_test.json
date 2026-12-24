@@ -1,0 +1,214 @@
+{
+ "dataset": "IEEE-CIS Fraud Detection, train files",
+ "quick": false,
+ "labels": {
+  "payments": 590540,
+  "fraudRate": 0.035,
+  "accounts": 222493,
+  "shareOfPaymentsFromAccountsSeenMoreThanOnce": 0.7816,
+  "fraudAccountsWithSeveralPayments": 5122,
+  "ofThoseEveryPaymentIsFraud": 0.394,
+  "fraudRateAfterAnEarlierFraudOnTheAccount": 0.449,
+  "fraudRateOtherwise": 0.0146,
+  "shareOfFraudThatFollowsEarlierFraudOnTheAccount": 0.6032,
+  "coverage": {
+   "device": 0.2004,
+   "card": 1.0,
+   "ip": 0.2357
+  },
+  "largestAccountPayments": 1414,
+  "mixedAccountsShare": 0.0535
+ },
+ "splits": {
+  "train": {
+   "weeks": [
+    0,
+    14
+   ],
+   "accounts": 240058,
+   "fraudRate": 0.0276
+  },
+  "validation": {
+   "weeks": [
+    16,
+    18
+   ],
+   "accounts": 42548,
+   "fraudRate": 0.0311
+  },
+  "test": {
+   "weeks": [
+    20,
+    25
+   ],
+   "accounts": 79096,
+   "fraudRate": 0.0278
+  }
+ },
+ "newTestAccounts": {
+  "accounts": 42416,
+  "fraudRate": 0.0406
+ },
+ "linkedTestAccounts": {
+  "device": 0.1123,
+  "card": 0.8555,
+  "ip": 0.127
+ },
+ "results": {
+  "rule_shared_identifier": {
+   "prAuc": 0.0406,
+   "prAuc95": [
+    0.0304,
+    0.0966
+   ],
+   "prAucNewAccounts": 0.0689,
+   "validationPrAuc": 0.0487,
+   "precisionAt80Target": 0.0,
+   "recallAt80Target": 0.0,
+   "precisionTop1Percent": 0.0089,
+   "recallTop1Percent": 0.0032
+  },
+  "shipped_model_not_retrained": {
+   "prAuc": 0.0242,
+   "prAuc95": [
+    0.0209,
+    0.0295
+   ],
+   "prAucNewAccounts": 0.0324,
+   "validationPrAuc": 0.0236,
+   "precisionAt80Target": 0.0,
+   "recallAt80Target": 0.0,
+   "precisionTop1Percent": 0.0949,
+   "recallTop1Percent": 0.0341
+  },
+  "trees_own_activity_only": {
+   "prAuc": 0.1772,
+   "prAuc95": [
+    0.1415,
+    0.2145
+   ],
+   "prAucNewAccounts": 0.2156,
+   "validationPrAuc": 0.2004,
+   "precisionAt80Target": 0.4286,
+   "recallAt80Target": 0.0014,
+   "precisionTop1Percent": 0.3696,
+   "recallTop1Percent": 0.1326
+  },
+  "logistic_graph_features": {
+   "prAuc": 0.2239,
+   "prAuc95": [
+    0.1784,
+    0.2744
+   ],
+   "prAucNewAccounts": 0.2687,
+   "validationPrAuc": 0.2806,
+   "precisionAt80Target": 0.6154,
+   "recallAt80Target": 0.0182,
+   "precisionTop1Percent": 0.4278,
+   "recallTop1Percent": 0.1535
+  },
+  "trees_graph_and_neighbour_features": {
+   "prAuc": 0.3094,
+   "prAuc95": [
+    0.2618,
+    0.3569
+   ],
+   "prAucNewAccounts": 0.352,
+   "validationPrAuc": 0.3733,
+   "precisionAt80Target": 0.7069,
+   "recallAt80Target": 0.1117,
+   "precisionTop1Percent": 0.5696,
+   "recallTop1Percent": 0.2044
+  },
+  "trees_all_raw_columns": {
+   "prAuc": 0.5709,
+   "prAuc95": [
+    0.5239,
+    0.6255
+   ],
+   "prAucNewAccounts": 0.6082,
+   "validationPrAuc": 0.6289,
+   "precisionAt80Target": 0.7436,
+   "recallAt80Target": 0.4346,
+   "precisionTop1Percent": 0.8949,
+   "recallTop1Percent": 0.3211
+  },
+  "trees_raw_plus_graph": {
+   "prAuc": 0.5688,
+   "prAuc95": [
+    0.5224,
+    0.6233
+   ],
+   "prAucNewAccounts": 0.6049,
+   "validationPrAuc": 0.6239,
+   "precisionAt80Target": 0.7595,
+   "recallAt80Target": 0.426,
+   "precisionTop1Percent": 0.8886,
+   "recallTop1Percent": 0.3188
+  },
+  "trees_raw_plus_shuffled_graph": {
+   "prAuc": 0.5654,
+   "prAuc95": [
+    0.5187,
+    0.6183
+   ],
+   "prAucNewAccounts": 0.6077,
+   "validationPrAuc": 0.6221,
+   "precisionAt80Target": 0.7423,
+   "recallAt80Target": 0.4251,
+   "precisionTop1Percent": 0.8899,
+   "recallTop1Percent": 0.3193
+  },
+  "relational_sage_retrained": {
+   "prAuc": 0.2978,
+   "prAuc95": [
+    0.2486,
+    0.3488
+   ],
+   "prAucNewAccounts": 0.3421,
+   "validationPrAuc": 0.3504,
+   "precisionAt80Target": 0.7487,
+   "recallAt80Target": 0.0649,
+   "precisionTop1Percent": 0.5557,
+   "recallTop1Percent": 0.1994
+  }
+ },
+ "sageSeedPrAuc": [
+  0.2978,
+  0.3027,
+  0.2979
+ ],
+ "sageCalibrationError": 0.0024,
+ "paired95": {
+  "sage_minus_trees_same_information": [
+   -0.0238,
+   0.001
+  ],
+  "graph_trees_minus_own_activity": [
+   0.1099,
+   0.1547
+  ],
+  "raw_trees_minus_sage": [
+   0.252,
+   0.2971
+  ],
+  "adding_graph_to_raw": [
+   -0.0085,
+   0.0039
+  ],
+  "adding_shuffled_graph_to_raw": [
+   -0.0101,
+   -0.0014
+  ],
+  "real_minus_shuffled_graph": [
+   -0.0024,
+   0.0087
+  ]
+ },
+ "seconds": 1632,
+ "versions": {
+  "python": "3.13.18",
+  "numpy": "2.1.3",
+  "pandas": "2.3.3"
+ }
+}

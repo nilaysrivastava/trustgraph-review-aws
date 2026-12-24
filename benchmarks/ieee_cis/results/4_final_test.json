@@ -1,0 +1,302 @@
+{
+ "headline": "own_evidence",
+ "members": [
+  [
+   "xgb",
+   {},
+   500
+  ],
+  [
+   "xgb",
+   {
+    "max_depth": 8,
+    "min_child_weight": 10,
+    "colsample_bytree": 0.25,
+    "reg_lambda": 5
+   },
+   500
+  ],
+  [
+   "xgb",
+   {
+    "max_depth": 12,
+    "min_child_weight": 5,
+    "colsample_bytree": 0.2,
+    "colsample_bynode": 0.5
+   },
+   500
+  ]
+ ],
+ "quick": false,
+ "accountWeeks": 79096,
+ "fraudRate": 0.0278,
+ "firstFraudSlice": {
+  "accountWeeks": 77650,
+  "fraudRate": 0.0196
+ },
+ "newAccountSlice": {
+  "accountWeeks": 42416,
+  "fraudRate": 0.0406
+ },
+ "results": {
+  "raw_single_xgb": {
+   "accountPrAuc": 0.6367,
+   "accountRocAuc": 0.9334,
+   "paymentPrAuc": 0.5765,
+   "paymentRocAuc": 0.9174,
+   "prAuc95": [
+    0.5944,
+    0.6834
+   ],
+   "firstFraudPrAuc": 0.6412,
+   "firstFraudPrAuc95": [
+    0.5977,
+    0.6869
+   ],
+   "newAccountPrAuc": 0.6453,
+   "newAccountRocAuc": 0.9161,
+   "precisionTop1Percent": 0.9278,
+   "recallTop1Percent": 0.3329
+  },
+  "raw": {
+   "accountPrAuc": 0.6281,
+   "accountRocAuc": 0.9321,
+   "paymentPrAuc": 0.5662,
+   "paymentRocAuc": 0.919,
+   "prAuc95": [
+    0.5824,
+    0.6759
+   ],
+   "firstFraudPrAuc": 0.6404,
+   "firstFraudPrAuc95": [
+    0.5962,
+    0.6864
+   ],
+   "newAccountPrAuc": 0.6479,
+   "newAccountRocAuc": 0.9202,
+   "precisionTop1Percent": 0.9203,
+   "recallTop1Percent": 0.3302
+  },
+  "own_evidence": {
+   "accountPrAuc": 0.6946,
+   "accountRocAuc": 0.9525,
+   "paymentPrAuc": 0.6514,
+   "paymentRocAuc": 0.9416,
+   "prAuc95": [
+    0.6562,
+    0.7339
+   ],
+   "firstFraudPrAuc": 0.6401,
+   "firstFraudPrAuc95": [
+    0.5962,
+    0.6865
+   ],
+   "newAccountPrAuc": 0.6419,
+   "newAccountRocAuc": 0.9185,
+   "precisionTop1Percent": 0.9532,
+   "recallTop1Percent": 0.342
+  },
+  "link_evidence": {
+   "accountPrAuc": 0.6682,
+   "accountRocAuc": 0.9464,
+   "paymentPrAuc": 0.625,
+   "paymentRocAuc": 0.9371,
+   "prAuc95": [
+    0.6271,
+    0.7106
+   ],
+   "firstFraudPrAuc": 0.633,
+   "firstFraudPrAuc95": [
+    0.5887,
+    0.6805
+   ],
+   "newAccountPrAuc": 0.6379,
+   "newAccountRocAuc": 0.9196,
+   "precisionTop1Percent": 0.9367,
+   "recallTop1Percent": 0.3361
+  },
+  "all_evidence": {
+   "accountPrAuc": 0.6961,
+   "accountRocAuc": 0.9525,
+   "paymentPrAuc": 0.6566,
+   "paymentRocAuc": 0.9425,
+   "prAuc95": [
+    0.6581,
+    0.7345
+   ],
+   "firstFraudPrAuc": 0.6392,
+   "firstFraudPrAuc95": [
+    0.5947,
+    0.6854
+   ],
+   "newAccountPrAuc": 0.6402,
+   "newAccountRocAuc": 0.9177,
+   "precisionTop1Percent": 0.9506,
+   "recallTop1Percent": 0.3411
+  },
+  "shuffled_links": {
+   "accountPrAuc": 0.6938,
+   "accountRocAuc": 0.9519,
+   "paymentPrAuc": 0.6491,
+   "paymentRocAuc": 0.9412,
+   "prAuc95": [
+    0.6549,
+    0.7328
+   ],
+   "firstFraudPrAuc": 0.639,
+   "firstFraudPrAuc95": [
+    0.5958,
+    0.6856
+   ],
+   "newAccountPrAuc": 0.6415,
+   "newAccountRocAuc": 0.9173,
+   "precisionTop1Percent": 0.9481,
+   "recallTop1Percent": 0.3401
+  },
+  "sixty_day_delay": {
+   "accountPrAuc": 0.6763,
+   "accountRocAuc": 0.9461,
+   "paymentPrAuc": 0.6222,
+   "paymentRocAuc": 0.9333,
+   "prAuc95": [
+    0.6323,
+    0.7181
+   ],
+   "firstFraudPrAuc": 0.6384,
+   "firstFraudPrAuc95": [
+    0.5951,
+    0.6846
+   ],
+   "newAccountPrAuc": 0.6439,
+   "newAccountRocAuc": 0.9198,
+   "precisionTop1Percent": 0.9418,
+   "recallTop1Percent": 0.3379
+  },
+  "labels_keep_arriving": {
+   "accountPrAuc": 0.699,
+   "accountRocAuc": 0.9548,
+   "paymentPrAuc": 0.6566,
+   "paymentRocAuc": 0.9438,
+   "prAuc95": [
+    0.6609,
+    0.7376
+   ],
+   "firstFraudPrAuc": 0.6401,
+   "firstFraudPrAuc95": [
+    0.5962,
+    0.6865
+   ],
+   "newAccountPrAuc": 0.6453,
+   "newAccountRocAuc": 0.9212,
+   "precisionTop1Percent": 0.957,
+   "recallTop1Percent": 0.3433
+  },
+  "training_labels_also_30_days_late": {
+   "accountPrAuc": 0.6626,
+   "accountRocAuc": 0.9376,
+   "paymentPrAuc": 0.6041,
+   "paymentRocAuc": 0.9222,
+   "prAuc95": [
+    0.6181,
+    0.7052
+   ],
+   "firstFraudPrAuc": 0.6297,
+   "firstFraudPrAuc95": [
+    0.585,
+    0.6772
+   ],
+   "newAccountPrAuc": 0.632,
+   "newAccountRocAuc": 0.9156,
+   "precisionTop1Percent": 0.9316,
+   "recallTop1Percent": 0.3342
+  }
+ },
+ "alerts": {
+  "threshold": 0.3179,
+  "precision": 0.772,
+  "recall": 0.5749,
+  "shareFlagged": 0.0207
+ },
+ "calibrationError": 0.0004,
+ "byWeek": {
+  "20": 0.6672,
+  "21": 0.7333,
+  "22": 0.6859,
+  "23": 0.6827,
+  "24": 0.7091,
+  "25": 0.6828
+ },
+ "paired95": {
+  "headline_minus_raw": {
+   "all": [
+    0.0486,
+    0.0866
+   ],
+   "firstFraud": [
+    -0.0057,
+    0.0045
+   ]
+  },
+  "headline_minus_single_raw": {
+   "all": [
+    0.0416,
+    0.0761
+   ],
+   "firstFraud": [
+    -0.0074,
+    0.0053
+   ]
+  },
+  "links_minus_raw": {
+   "all": [
+    0.0259,
+    0.0537
+   ],
+   "firstFraud": [
+    -0.0127,
+    -0.002
+   ]
+  },
+  "own_minus_raw": {
+   "all": [
+    0.0486,
+    0.0866
+   ],
+   "firstFraud": [
+    -0.0057,
+    0.0045
+   ]
+  },
+  "links_added_to_own": {
+   "all": [
+    -0.0022,
+    0.0048
+   ],
+   "firstFraud": [
+    -0.0056,
+    0.003
+   ]
+  },
+  "real_minus_shuffled_links": {
+   "all": [
+    -0.0012,
+    0.0054
+   ],
+   "firstFraud": [
+    -0.0041,
+    0.0037
+   ]
+  },
+  "blend_minus_single_on_raw": {
+   "all": [
+    -0.0133,
+    -0.0041
+   ],
+   "firstFraud": [
+    -0.0039,
+    0.0022
+   ]
+  }
+ },
+ "seconds": 1328
+}

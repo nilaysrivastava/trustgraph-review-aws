@@ -6,7 +6,9 @@ Each entry: the choice, the reason, and what would change it.
 500. The two-sided graph needs k. *Revisit:* never for this shape of data.
 
 **A two-layer relational GraphSAGE, although boosted trees tie with it.** Same accuracy within error (see the [model card](../MODEL_CARD.md)).
-The GNN learns how to weigh neighbours; the trees need those features hand-built. *Revisit:* if real data favours trees, ship trees.
+The GNN learns how to weigh neighbours; the trees need those features hand-built. On [real card payments](../benchmarks/ieee_cis/README.md) they
+tie again on the same information, but trees that also see the dataset's other columns do far better (0.57 against 0.30). *Revisit:* as soon as
+the app collects richer payment columns. Then ship trees, with links as extra features only if they earn it.
 
 **Train in PyTorch, serve in numpy.** The forward pass is about 40 lines. A parity test compares the two. The image avoids a large
 dependency and the bundle loads without pickle. *Revisit:* if the network needs attention layers or a GPU.
@@ -40,7 +42,7 @@ evidence or contain a number absent from the evidence they cite. Without a confi
 
 ## Known limits
 
-- All data is synthetic, and nothing is deployed.
+- The app and its model use synthetic data only, and nothing is deployed. The shipped model scored no better than chance on real card payments.
 - Two scans running at the same moment do not see each other's identifiers.
 - All analysts see all cases. Several client organisations would need a tenant in every key.
 - History keeps the latest event per account and identifier, not every event.

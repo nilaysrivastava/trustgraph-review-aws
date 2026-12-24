@@ -3,7 +3,8 @@
 
 **Use:** rank groups of linked payment accounts for human review. **Not for:** automatic blocking, or any decision about real people.
 
-**All data is synthetic.** These numbers compare methods on one generator. They say nothing about accuracy on real payments.
+**All data on this page is synthetic.** These numbers compare methods on one generator. They do not carry over to real payments: on public
+card payments this model scored no better than chance until it was retrained. See the [real-data results](benchmarks/ieee_cis/README.md).
 
 ## What it is
 
@@ -77,7 +78,7 @@ little when a new scheme looks like an ordinary shop or company card.
 
 ## Limits
 
-- The generator reflects its author's assumptions. Real fraud differs, and real performance is unknown.
+- The generator reflects its author's assumptions. Real fraud differs, and performance on UPI payments is unknown.
 - Labels are perfect here. Real labels arrive late, are incomplete, and depend on earlier review decisions.
 - Test results were visible while the generator was being designed. `test_model.py` therefore also checks worlds that no split uses.
 - Most false alarms hit families and shops that pay for customers, so the burden falls on people who share a phone or device.
