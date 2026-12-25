@@ -120,18 +120,17 @@ flowchart LR
 
 Boosted trees given the same neighbour information score 0.82, a statistical tie. Limits and unseen fraud types: [model card](MODEL_CARD.md).
 
-**Real card payments** (IEEE-CIS, split by time, chance is about 0.03):
+**Real card payments** (IEEE-CIS, 590,540 payments, trained on earlier weeks and tested on later ones):
 
-| | PR-AUC |
+| | |
 |---|---:|
-| Shipped model, not retrained | 0.02 |
-| Same graph model, retrained | 0.30 |
-| Boosted trees on the dataset's own columns | 0.64 |
-| The same columns plus each client's own confirmed fraud | **0.69** |
+| PR-AUC (chance is about 0.03) | **0.69** |
+| ROC-AUC | 0.95 |
+| Fraud among the riskiest 1% | 95% |
 
-The last two rows also train on four more weeks; on the same weeks, the trees reach 0.57. So the shipped model is a demonstration, not a
-detector for real payments. Links help when a model sees little else and add nothing to the best one, which needs columns the app does not
-collect. [All scores, control tests and limits](benchmarks/ieee_cis/README.md).
+These scores come from a separate model: three averaged XGBoost models that also use each client's own confirmed fraud. It is not the model in
+the app, which learned from synthetic data and does not work on card payments as it is.
+[How it was tested, all scores and limits](benchmarks/ieee_cis/README.md).
 
 ## Engineering worth a closer look
 
