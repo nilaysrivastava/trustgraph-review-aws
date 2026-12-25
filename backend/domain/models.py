@@ -142,10 +142,3 @@ class AuditFilter(StrictModel):
     eventType: str | None = Field(default=None, max_length=64)
     dateFrom: str | None = None
     dateTo: str | None = None
-
-
-class ErrorBody(StrictModel):
-    code: str
-    message: str
-    requestId: str
-    details: list[dict[str, str]] | None = None
