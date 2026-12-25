@@ -14,7 +14,17 @@ from uuid import uuid4
 
 from pydantic import ValidationError
 
-from backend.domain.auth import ANALYST, AUDITOR, AuthenticationError, PermissionDenied, Principal, principal
+from backend.domain.auth import (
+    ANALYST,
+    AUDITOR,
+    AuthenticationError,
+    PermissionDenied,
+    Principal,
+    guest_key,
+    guest_principal,
+    open_guest_session,
+    principal,
+)
 from backend.domain.models import AuditFilter, CaseFilter, CaseRecord, ChatRequest, DecisionRequest, ScanRecord, ScanRequest
 from backend.repositories.base import Claim, ConflictError, Repository
 from backend.services.cases import decide
@@ -30,6 +40,8 @@ MAX_BODY_BYTES = 512 * 1024
 MAX_PAGE_SIZE = 100
 UNCONFIRMED_CLAIM_SECONDS = 60
 CLAIM_SECONDS = 86_400
+GUEST_SCANS_PER_WORKSPACE = 10
+GUEST_PATH = "/v1/guest"
 
 
 class NotFound(LookupError):
@@ -41,6 +53,10 @@ class IdempotencyMismatch(ValueError):
 
 
 class ScanNotStarted(RuntimeError):
+    pass
+
+
+class GuestLimit(RuntimeError):
     pass
 
 
@@ -99,13 +115,15 @@ class Application:
         *,
         token_secret: bytes,
         webhook_secret: bytes,
-        start_scan: Callable[[str], object],
+        start_scan: Callable[[str, str], object],
+        guest_scans_per_day: int = 200,
         chat_client: ConverseClient | None = None,
         chat_model_id: str = "",
     ) -> None:
         self.repository = repository
-        self.pipeline = ScanPipeline(repository)
         self.token_secret = token_secret
+        self.guest_key = guest_key(token_secret)
+        self.guest_scans_per_day = guest_scans_per_day
         self.webhook_secret = webhook_secret
         self.start_scan = start_scan
         self.chat_client = chat_client
@@ -139,11 +157,14 @@ class Application:
         try:
             if (request.method, request.path) == ("POST", "/v1/webhooks/payments"):
                 return self.webhook(request)  # authenticated by its signature, not by a user token
-            caller = principal(request.event)
+            if (request.method, request.path) == ("POST", f"{GUEST_PATH}/session"):
+                return json_response(201, open_guest_session(self.guest_key, int(time.time())), request.request_id)
+            caller, path = self._identify(request)
+            repository = self.repository.for_workspace(caller.workspace)
             for method, pattern, roles, route in self.routes:
-                if method == request.method and (match := pattern.fullmatch(request.path)):
+                if method == request.method and (match := pattern.fullmatch(path)):
                     caller.require(*roles)
-                    return route(request, caller, **match.groupdict())
+                    return route(request, caller, repository, **match.groupdict())
             raise NotFound("Route")
         except AuthenticationError:
             return fail(401, "UNAUTHORIZED", "Authentication is required.")
@@ -160,6 +181,8 @@ class Application:
             return fail(422, "IDEMPOTENCY_KEY_REUSED", str(error))
         except ConflictError as error:
             return fail(409, "CONFLICT", str(error))
+        except GuestLimit as error:
+            return fail(429, "GUEST_LIMIT", str(error))
         except ScanNotStarted:
             return fail(503, "SCAN_NOT_STARTED", "The scan could not be started. Retry with the same idempotency key.")
         except ValueError as error:
@@ -168,14 +191,21 @@ class Application:
             log_failure("request_failed", request.request_id, error, path=request.path)
             return fail(500, "INTERNAL_ERROR", "The request could not be completed.")
 
+    def _identify(self, request: Request) -> tuple[Principal, str]:
+        """Guests use the same routes as staff under /v1/guest. API Gateway lets those through, so their token is checked here."""
+        if request.path.startswith(f"{GUEST_PATH}/"):
+            guest = guest_principal(request.headers.get("authorization", ""), self.guest_key, int(time.time()))
+            return guest, "/v1" + request.path.removeprefix(GUEST_PATH)
+        return principal(request.event), request.path
+
     # Scans -------------------------------------------------------------------------------------------------------
 
-    def create_scan(self, request: Request, caller: Principal) -> dict[str, Any]:
+    def create_scan(self, request: Request, caller: Principal, repository: Repository) -> dict[str, Any]:
         key = request.headers.get("x-idempotency-key", "")
         if not 8 <= len(key) <= 128:
             raise ValueError("x-idempotency-key must contain 8 to 128 characters")
         payload = ScanRequest.model_validate_json(request.body())
-        scan, _ = self._submit(payload, f"scan:{caller.subject}:{key}")
+        scan, _ = self._submit(repository, payload, f"scan:{caller.subject}:{key}")
         return json_response(202, _scan_response(scan), request.request_id)
 
     def webhook(self, request: Request) -> dict[str, Any]:
@@ -187,81 +217,94 @@ class Application:
             event_id=event_id,
             secret=self.webhook_secret,
         )
-        scan, created = self._submit(ScanRequest.model_validate_json(body), f"webhook:{event_id}")
+        scan, created = self._submit(self.repository, ScanRequest.model_validate_json(body), f"webhook:{event_id}")
         # A duplicate is success, not an error: senders retry until they see a 2xx.
         return json_response(
             202 if created else 200, {"scanId": scan.scanId, "status": scan.status, "duplicate": not created}, request.request_id
         )
 
-    def _submit(self, payload: ScanRequest, idempotency_key: str) -> tuple[ScanRecord, bool]:
+    def _submit(self, repository: Repository, payload: ScanRequest, idempotency_key: str) -> tuple[ScanRecord, bool]:
         """Start at most one scan per key. The claim lasts a minute until the scan is safely started, then a day."""
         key = hashlib.sha256(idempotency_key.encode()).hexdigest()
         fingerprint = hashlib.sha256(payload.model_dump_json().encode()).hexdigest()
         now, scan_id = int(time.time()), str(uuid4())
-        existing = self.repository.claim(key, Claim(scan_id, fingerprint), now, now + UNCONFIRMED_CLAIM_SECONDS)
+        existing = repository.claim(key, Claim(scan_id, fingerprint), now, now + UNCONFIRMED_CLAIM_SECONDS)
         if existing:
             if existing.fingerprint != fingerprint:
                 raise IdempotencyMismatch("This idempotency key was already used with a different request")
-            found = self.repository.get_scan(existing.scan_id)
+            found = repository.get_scan(existing.scan_id)
             if found is None:
                 raise ConflictError("The first request with this key is still being processed")
             return found, False
+        pipeline = ScanPipeline(repository)
         try:
-            scan = self.pipeline.create(payload, scan_id, self.token_secret)
+            if repository.workspace:
+                self._use_guest_allowance(repository.workspace, now)
+            scan = pipeline.create(payload, scan_id, self.token_secret)
             try:
-                self.start_scan(scan_id)
+                self.start_scan(repository.workspace, scan_id)
             except Exception as error:
                 log_failure("scan_dispatch_failed", scan_id, error)
-                self.pipeline.fail(scan_id)
+                pipeline.fail(scan_id)
                 raise ScanNotStarted from error
         except Exception:
-            self.repository.release(key)
+            repository.release(key)
             raise
-        self.repository.extend_claim(key, now + CLAIM_SECONDS)
-        return self.repository.get_scan(scan_id) or scan, True
+        repository.extend_claim(key, now + CLAIM_SECONDS)
+        return repository.get_scan(scan_id) or scan, True
 
-    def get_scan(self, request: Request, caller: Principal, scan_id: str) -> dict[str, Any]:
-        scan = self.repository.get_scan(scan_id)
+    def _use_guest_allowance(self, workspace: str, now: int) -> None:
+        """Anyone may be a guest, so the scans of one guest and of all guests together are capped. The second cap bounds the bill."""
+        expires = now + 2 * CLAIM_SECONDS
+        if not self.repository.take(f"guest:{workspace}", GUEST_SCANS_PER_WORKSPACE, expires):
+            raise GuestLimit(f"This guest workspace has used its {GUEST_SCANS_PER_WORKSPACE} scans.")
+        if not self.repository.take(f"guests:{date.fromtimestamp(now)}", self.guest_scans_per_day, expires):
+            raise GuestLimit("All guest scans for today are used. Please try again tomorrow.")
+
+    def get_scan(self, request: Request, caller: Principal, repository: Repository, scan_id: str) -> dict[str, Any]:
+        scan = repository.get_scan(scan_id)
         if scan is None:
             raise NotFound("Scan")
         return json_response(200, _scan_response(scan), request.request_id)
 
     # Cases -------------------------------------------------------------------------------------------------------
 
-    def _case(self, case_id: str) -> CaseRecord:
-        case = self.repository.get_case(case_id)
+    @staticmethod
+    def _case(repository: Repository, case_id: str) -> CaseRecord:
+        case = repository.get_case(case_id)
         if case is None:
             raise NotFound("Case")
         return case
 
-    def list_cases(self, request: Request, caller: Principal) -> dict[str, Any]:
+    def list_cases(self, request: Request, caller: Principal, repository: Repository) -> dict[str, Any]:
         filters = CaseFilter(**request.filters("status", "pattern", "scoreBand", "dateFrom", "dateTo", "search"))
-        cases, cursor = self.repository.list_cases(filters, request.limit(), request.query.get("cursor"))
+        cases, cursor = repository.list_cases(filters, request.limit(), request.query.get("cursor"))
         return json_response(200, {"items": [_case_response(case) for case in cases], "nextCursor": cursor}, request.request_id)
 
-    def get_case(self, request: Request, caller: Principal, case_id: str) -> dict[str, Any]:
-        case = self._case(case_id)
-        return json_response(200, {**_case_response(case), "precedents": precedents(self.repository, case)}, request.request_id)
+    def get_case(self, request: Request, caller: Principal, repository: Repository, case_id: str) -> dict[str, Any]:
+        case = self._case(repository, case_id)
+        return json_response(200, {**_case_response(case), "precedents": precedents(repository, case)}, request.request_id)
 
-    def decide_case(self, request: Request, caller: Principal, case_id: str) -> dict[str, Any]:
+    def decide_case(self, request: Request, caller: Principal, repository: Repository, case_id: str) -> dict[str, Any]:
         payload = DecisionRequest.model_validate_json(request.body())
-        decision = decide(self.repository, self._case(case_id), payload, caller.subject)
+        decision = decide(repository, self._case(repository, case_id), payload, caller.subject)
         return json_response(201, decision.model_dump(mode="json"), request.request_id)
 
-    def chat(self, request: Request, caller: Principal, case_id: str) -> dict[str, Any]:
+    def chat(self, request: Request, caller: Principal, repository: Repository, case_id: str) -> dict[str, Any]:
         payload = ChatRequest.model_validate_json(request.body())
-        result = answer(self.chat_client, self.chat_model_id, self._case(case_id), payload.question)
+        client = None if caller.workspace else self.chat_client  # strangers never spend model tokens
+        result = answer(client, self.chat_model_id, self._case(repository, case_id), payload.question)
         return json_response(200, result, request.request_id)
 
     # Oversight ---------------------------------------------------------------------------------------------------
 
-    def list_audit(self, request: Request, caller: Principal) -> dict[str, Any]:
+    def list_audit(self, request: Request, caller: Principal, repository: Repository) -> dict[str, Any]:
         filters = AuditFilter(**request.filters("caseId", "actorId", "eventType", "dateFrom", "dateTo"))
-        records, cursor = self.repository.list_audit(filters, request.limit(), request.query.get("cursor"))
+        records, cursor = repository.list_audit(filters, request.limit(), request.query.get("cursor"))
         return json_response(200, {"items": [item.model_dump(mode="json") for item in records], "nextCursor": cursor}, request.request_id)
 
-    def metrics(self, request: Request, caller: Principal) -> dict[str, Any]:
-        return json_response(200, operational_metrics(self.repository), request.request_id)
+    def metrics(self, request: Request, caller: Principal, repository: Repository) -> dict[str, Any]:
+        return json_response(200, operational_metrics(repository), request.request_id)
 
 
 def _scan_response(scan: ScanRecord) -> dict[str, Any]:
@@ -286,12 +329,12 @@ def _build_application() -> Application:
     def secret(variable: str) -> bytes:
         return str(secrets.get_secret_value(SecretId=os.environ[variable])["SecretString"]).encode()
 
-    def start_scan(scan_id: str) -> None:
+    def start_scan(workspace: str, scan_id: str) -> None:
         entry = {
             "EventBusName": os.environ["EVENT_BUS_NAME"],
             "Source": "trustgraph.scans",
             "DetailType": "ScanRequested",
-            "Detail": json.dumps({"scanId": scan_id}),
+            "Detail": json.dumps({"scanId": scan_id, "workspace": workspace}),
         }
         if events.put_events(Entries=[entry])["FailedEntryCount"]:
             raise RuntimeError("EventBridge rejected the scan request")
@@ -302,6 +345,7 @@ def _build_application() -> Application:
         token_secret=secret("TOKENIZATION_SECRET_REFERENCE"),
         webhook_secret=secret("WEBHOOK_SECRET_REFERENCE"),
         start_scan=start_scan,
+        guest_scans_per_day=int(os.environ["GUEST_SCANS_PER_DAY"]),
         chat_client=client("bedrock-runtime", 10) if model_id else None,
         chat_model_id=model_id,
     )

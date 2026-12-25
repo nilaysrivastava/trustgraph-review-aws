@@ -131,7 +131,7 @@ def test_scan_retry_returns_the_same_scan_but_a_changed_body_is_rejected(call: C
 def test_failed_start_can_be_retried_with_the_same_key(repository: Repository) -> None:
     attempts: list[str] = []
 
-    def flaky(scan_id: str) -> None:
+    def flaky(_: str, scan_id: str) -> None:
         attempts.append(scan_id)
         if len(attempts) == 1:
             raise RuntimeError("event bus unavailable")
@@ -257,7 +257,7 @@ def test_raw_identifiers_reach_neither_storage_responses_nor_logs(caplog: pytest
     from backend.tests.conftest import run_analysis
 
     repository = InMemoryRepository()
-    start = lambda scan_id: ScanPipeline(repository).run(scan_id, run_analysis)  # noqa: E731
+    start = lambda _, scan_id: ScanPipeline(repository).run(scan_id, run_analysis)  # noqa: E731
     application = Application(repository, token_secret=TOKEN_SECRET, webhook_secret=WEBHOOK_SECRET, start_scan=start)
     payload = mule_ring()
     secrets = {
@@ -278,7 +278,7 @@ def test_raw_identifiers_reach_neither_storage_responses_nor_logs(caplog: pytest
 
 def test_unexpected_error_is_logged_without_its_message(caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
     repository = InMemoryRepository()
-    application = Application(repository, token_secret=b"t", webhook_secret=b"w", start_scan=lambda _: None)
+    application = Application(repository, token_secret=b"t", webhook_secret=b"w", start_scan=lambda *_: None)
 
     def explode(*_: Any) -> None:
         raise RuntimeError("customer asha@bank.example")

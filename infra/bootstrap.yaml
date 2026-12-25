@@ -1,30 +1,20 @@
 AWSTemplateFormatVersion: "2010-09-09"
-Description: TrustGraph deployment bootstrap - keeps ECR and SAM artifacts in the application stack
+Description: TrustGraph deployment bootstrap - what must exist before the application stack can be complete
 
 Metadata:
   AWSToolsMetrics:
     AWSAgentToolkit: aws-cloudformation@3
   com.aws.cloudformation.Context:
-    arch: one stack owns immutable inference images and private SAM packaging artifacts
+    arch: first version of the application stack - the packaging bucket and the address of the web app
     must:
-      - InferenceRepository logical ID and properties must match the full template
       - DeploymentArtifactsBucket logical ID and properties must match the full template
+      - WebApp and WebBranch logical IDs must match the full template, which adds the security headers once the API exists
     ref: [{at: docs/DEPLOYMENT.md, has: deployment order and ownership constraints, scope: shared}]
 
 Parameters:
   StageName: {Type: String, Default: dev, AllowedPattern: "^[a-z0-9-]+$"}
 
 Resources:
-  InferenceRepository:
-    Type: AWS::ECR::Repository
-    Properties:
-      RepositoryName: !Sub "trustgraph-inference-${StageName}"
-      ImageScanningConfiguration: {ScanOnPush: true}
-      ImageTagMutability: IMMUTABLE
-      EncryptionConfiguration: {EncryptionType: AES256}
-      LifecyclePolicy:
-        LifecyclePolicyText: '{"rules":[{"rulePriority":1,"description":"retain ten images","selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":10},"action":{"type":"expire"}}]}'
-
   DeploymentArtifactsBucket:
     Type: AWS::S3::Bucket
     DeletionPolicy: Retain
@@ -59,6 +49,13 @@ Resources:
             Resource: [!GetAtt DeploymentArtifactsBucket.Arn, !Sub "${DeploymentArtifactsBucket.Arn}/*"]
             Condition: {Bool: {"aws:SecureTransport": "false"}}
 
+  WebApp:
+    Type: AWS::Amplify::App
+    Properties: {Name: !Sub "trustgraph-${StageName}", Platform: WEB}
+  WebBranch:
+    Type: AWS::Amplify::Branch
+    Properties: {AppId: !GetAtt WebApp.AppId, BranchName: main, Stage: PRODUCTION, EnableAutoBuild: false}
+
 Outputs:
-  InferenceRepositoryUri: {Value: !GetAtt InferenceRepository.RepositoryUri}
+  WebUrl: {Value: !Sub "https://${WebBranch.BranchName}.${WebApp.DefaultDomain}"}
   DeploymentArtifactsBucketName: {Value: !Ref DeploymentArtifactsBucket}

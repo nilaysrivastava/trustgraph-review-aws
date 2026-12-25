@@ -1,8 +1,8 @@
 "use client";
 
 import { Bot, Check, Flag, Send, Sparkles } from "lucide-react";
-import { useParams } from "next/navigation";
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { FormEvent, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { NetworkGraph } from "@/components/network-graph";
@@ -13,8 +13,13 @@ import { useApi, useAuth } from "@/lib/auth";
 import { formatDate, formatScore, titleCase } from "@/lib/format";
 import type { CaseDetail, ChatResponse, Scan } from "@/lib/schemas";
 
-export default function CaseDetailPage() {
-  const caseId = String(useParams<{ caseId: string }>().caseId); const api = useApi(); const { userId } = useAuth();
+/** The case ID is a query parameter because the site is a folder of static files, one per route. */
+export default function CasePage() {
+  return <Suspense fallback={<main className="page-shell"><LoadingPanels /></main>}><CaseContent /></Suspense>;
+}
+
+function CaseContent() {
+  const caseId = useSearchParams().get("id") ?? ""; const api = useApi(); const { userId } = useAuth();
   const [record, setRecord] = useState<CaseDetail>(); const [scan, setScan] = useState<Scan>(); const [error, setError] = useState<string>(); const [revision, setRevision] = useState(0);
   const [question, setQuestion] = useState(""); const [messages, setMessages] = useState<Array<{ question: string; response: ChatResponse }>>([]); const [chatBusy, setChatBusy] = useState(false);
   const [decision, setDecision] = useState<"flag" | "clear">("flag"); const [reason, setReason] = useState(""); const [confirming, setConfirming] = useState(false); const [decisionBusy, setDecisionBusy] = useState(false); const [actionError, setActionError] = useState<string>();

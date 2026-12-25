@@ -82,7 +82,8 @@ class ScanPipeline:
         )
         metric("CasesOpened", len(case_ids))
         metric("ScansSucceeded", 1)
-        if analysis["scoreDrift"] is not None:
+        # Guests may upload anything, so their data says nothing about drift in real traffic.
+        if analysis["scoreDrift"] is not None and not self.repository.workspace:
             metric("ScoreDriftPsi", analysis["scoreDrift"], "None")
         return finished
 

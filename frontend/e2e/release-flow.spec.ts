@@ -29,7 +29,7 @@ test("real local browser-to-backend flow persists recommendation, decision, audi
   await expect(firstCase).toContainText("Model relational-sage-v2");
   await firstCase.click();
 
-  await expect(page).toHaveURL(/\/cases\/[\w-]+$/);
+  await expect(page).toHaveURL(/\/case\?id=[\w-]+$/);
   await expect(page.locator(".recommendation-panel")).toBeVisible();
   const caseUrl = page.url();
   const recommendation = await page.locator(".recommendation-panel").textContent();
@@ -73,7 +73,7 @@ test("real local browser-to-backend flow persists recommendation, decision, audi
   await page.getByRole("button", { name: /review and confirm/i }).click();
   await page.getByRole("button", { name: "Confirm decision" }).click();
   await expect(page.getByText(/Flag by second@example\.test/)).toBeVisible();
-  await page.goto(`/audit?caseId=${caseUrl.split("/").pop()}`);
+  await page.goto(`/audit?caseId=${new URL(caseUrl).searchParams.get("id")}`);
   await expect(page.getByRole("heading", { name: "Human Decision Overturned" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Human Decision Recorded" })).toBeVisible();
 });

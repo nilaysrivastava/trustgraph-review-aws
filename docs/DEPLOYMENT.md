@@ -1,32 +1,80 @@
-# Deployment readiness (not yet executed)
+# Deployment
 
-No AWS deployment has been performed. A deployment needs an explicit stage, allowed frontend origin, Bedrock model ID available in the target region/account, two existing Secrets Manager secret ARNs, optional alarm SNS topic ARN, AWS account/region, and a controlled Cognito test analyst in the `analyst` group. Replace `ACCOUNT_ID` in `infra/iam/` and `samconfig.toml.example` with your account.
+One CloudFormation stack holds everything: the API, the functions, the data stores, sign-in, the secrets, the alarms and the website. It is
+created in two steps, because the API must know the website's address and the website must know the API's.
 
-## Planned sequence
+Needs AWS CLI v2, SAM CLI, Python 3.12, Node 22 and an account signed in with permission to create these resources. No Docker.
 
-1. Authenticate AWS CLI to the intended account and verify the caller identity.
-2. For the first deployment only, create and review a CloudFormation change set for `infra/ecr-bootstrap.yaml` against the exact `trustgraph-dev` stack, then execute it. This creates logical resource `InferenceRepository` and the private `DeploymentArtifactsBucket` used instead of SAM's separately managed bootstrap stack. Do not call `ecr create-repository` and do not let SAM create a second image repository.
-3. Read `InferenceRepositoryUri` from that stack, authenticate Docker to ECR without printing credentials, build the Linux ARM64 inference image, tag it with the current full commit SHA, push it, and verify that immutable tag.
-4. Pass that exact URI and 40-character tag as `InferenceImageUri`, build the complete application with `sam build --build-in-source` (the Makefile fetches locked ARM64 wheels, so no container is needed), package into the stack-owned `DeploymentArtifactsBucket`, and review the full SAM change set. Updating the same stack preserves the existing `InferenceRepository` and `DeploymentArtifactsBucket` logical resources and keeps a single CloudFormation owner for ECR.
-5. Deploy the reviewed full change set with explicit parameter overrides; never use plaintext secrets or `--resolve-image-repos`.
-6. Read non-secret outputs with `scripts/stack_outputs.sh <stack> <region>` and configure the four mapped Amplify variables.
-7. Build Amplify from the repository root using `amplify.yml`, whose `appRoot` is `frontend`.
-8. Supply a short-lived controlled analyst token and run `scripts/deployed_smoke.sh`.
-9. Inspect CloudWatch errors, alarms, state-machine failures, S3 public-access settings, DynamoDB PITR/TTL, Cognito authorizer behavior, and actual cost telemetry.
+```bash
+export AWS_REGION=ap-southeast-2 STACK=trustgraph-demo STAGE=demo
+```
 
-The bootstrap template and full SAM template intentionally use the same `InferenceRepository` and `DeploymentArtifactsBucket` logical IDs with identical properties. The full template references the manually pushed immutable image through `InferenceImageUri`; SAM does not create or resolve another repository. Packaging uses the explicit stack-owned bucket and does not create the `aws-sam-cli-managed-default` stack.
+## 1. Bootstrap
 
-## Cost-bearing resources and controls
+Creates the packaging bucket and an empty web app, whose address step 2 needs.
 
-- API Gateway, Lambda, Step Functions Express, EventBridge, Bedrock, CloudWatch, S3, DynamoDB on-demand, ECR storage/scanning, Cognito, and Amplify Hosting can incur charges.
-- Lambda inference concurrency is capped at five. DynamoDB is on-demand. ECR retains ten images. Tokenized batches in S3 and their noncurrent versions expire after seven days. Log retention is 14 or 30 days.
-- Retained S3 and DynamoDB resources continue to store data and may continue to cost money after stack deletion. No numeric cost estimate is claimed without a deployed workload and account pricing.
+```bash
+aws cloudformation deploy --stack-name $STACK --template-file infra/bootstrap.yaml --parameter-overrides StageName=$STAGE
+aws cloudformation describe-stacks --stack-name $STACK --query 'Stacks[0].Outputs'
+```
+
+## 2. The whole stack
+
+The Makefile fetches locked ARM64 wheels, so the packages are the same from any computer.
+
+```bash
+sam build --template-file infra/template.yaml
+sam deploy --stack-name $STACK --s3-bucket <DeploymentArtifactsBucketName> --capabilities CAPABILITY_IAM \
+  --parameter-overrides StageName=$STAGE AllowedOrigin=<WebUrl> ReleaseCommit=$(git rev-parse HEAD)
+```
+
+| Parameter | Meaning |
+|---|---|
+| `GuestScansPerDay` | Scans all guests together may start in a day, 200 by default. `0` stops guest scans. |
+| `InferenceConcurrency` | Reserved concurrency for scoring. New accounts allow only 10 at once in total and cannot reserve any, so the default is none. |
+| `BedrockModelId`, `BedrockResourceArns` | Optional. Without them questions are answered by quoting stored evidence. Guests never reach the model. |
+| `AlarmTopicArn` | Optional SNS topic for the four alarms. |
+
+## 3. The website
+
+A folder of static files, built with the stack's public addresses and uploaded to Amplify Hosting.
+
+```bash
+set -a; eval "$(./scripts/stack_outputs.sh $STACK $AWS_REGION)"; set +a
+(cd frontend && npm ci && npm run build && cd out && zip -qr ../site.zip .)
+aws amplify create-deployment --app-id <WebAppId> --branch-name main      # returns jobId and zipUploadUrl
+curl --upload-file frontend/site.zip "<zipUploadUrl>"
+aws amplify start-deployment --app-id <WebAppId> --branch-name main --job-id <jobId>
+```
+
+## 4. Check it
+
+```bash
+./scripts/deployed_smoke.sh <ApiUrl>
+```
+
+It works through the whole review as a guest: scan, question, decision, overturn, audit trail, and the requests that must be refused. It needs
+no credentials.
+
+## 5. Staff accounts
+
+Nobody can register. An administrator creates the user, Cognito emails a temporary password, and the user replaces it at the first sign-in.
+
+```bash
+aws cognito-idp admin-create-user --user-pool-id <UserPoolId> --username <email> --user-attributes Name=email,Value=<email> Name=email_verified,Value=true
+aws cognito-idp admin-add-user-to-group --user-pool-id <UserPoolId> --username <email> --group-name analyst
+```
+
+## What it costs
+
+Nothing runs while nobody uses it. The two secrets are the only fixed price, $0.40 a month each. Everything else is billed per use, and guest
+traffic is bounded by gateway throttling, ten scans per workspace and the daily cap.
 
 ## Removing it
 
 ```bash
-./scripts/teardown_stack.sh trustgraph-dev --confirm=trustgraph-dev ap-south-1
+./scripts/teardown_stack.sh $STACK --confirm=$STACK $AWS_REGION
 ```
 
-The script refuses a name that does not match its confirmation and deletes only that stack. The DynamoDB table and S3 bucket are kept on purpose:
-check that nothing in them is needed, then delete them by hand. Secrets, Amplify and the alarm topic are not part of the stack.
+The script refuses a name that does not match its confirmation. The table, both buckets and the tokenization secret are kept on purpose: check
+that nothing in them is needed, then delete them by hand.

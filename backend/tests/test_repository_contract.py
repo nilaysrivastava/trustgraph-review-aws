@@ -207,6 +207,14 @@ def test_only_one_of_many_concurrent_claims_wins(repository: Repository) -> None
     assert len({claim.scan_id for claim in results if claim}) == 1
 
 
+def test_an_allowance_runs_out_exactly_at_its_limit(repository: Repository) -> None:
+    with ThreadPoolExecutor(8) as pool:
+        granted = list(pool.map(lambda _: repository.take("scans", 3, expires_at=100), range(8)))
+    assert granted.count(True) == 3
+    assert repository.take("other", 1, expires_at=100) is True
+    assert repository.take("none", 0, expires_at=100) is False
+
+
 def test_history_returns_other_accounts_until_it_expires(repository: Repository) -> None:
     def event(number: int, **tokens: str) -> dict[str, Any]:
         return {"eventId": f"e{number}", "accountToken": f"a{number}", "amountPaise": 5, "occurredAt": "2026-12-01T00:00:00Z", **tokens}

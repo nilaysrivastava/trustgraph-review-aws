@@ -9,20 +9,21 @@ from backend.services.scans import ScanPipeline
 
 
 @cache
-def _pipeline() -> ScanPipeline:
-    return ScanPipeline(AwsRepository(os.environ["TABLE_NAME"], os.environ["ARTIFACT_BUCKET"]))
+def _repository() -> AwsRepository:
+    return AwsRepository(os.environ["TABLE_NAME"], os.environ["ARTIFACT_BUCKET"])
 
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     """One Step Functions task. Errors propagate so the state machine can retry or record the failure."""
     del context
-    scan_id, step = str(event["scanId"]), event["step"]
+    scan_id, workspace, step = str(event["scanId"]), str(event["workspace"]), event["step"]
+    pipeline = ScanPipeline(_repository().for_workspace(workspace))
     if step == "prepare":
-        _pipeline().prepare(scan_id)
+        pipeline.prepare(scan_id)
     elif step == "finalize":
-        _pipeline().finalize(scan_id)
+        pipeline.finalize(scan_id)
     elif step == "fail":
-        _pipeline().fail(scan_id)
+        pipeline.fail(scan_id)
     else:
         raise ValueError(f"Unknown step {step}")
-    return {"scanId": scan_id}
+    return {"scanId": scan_id, "workspace": workspace}

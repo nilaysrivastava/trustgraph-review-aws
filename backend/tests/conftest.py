@@ -80,12 +80,11 @@ def run_analysis(events: list[dict[str, Any]], history: list[dict[str, Any]]) ->
 
 @pytest.fixture
 def application(repository: Repository) -> Application:
-    pipeline = ScanPipeline(repository)
     return Application(
         repository,
         token_secret=TOKEN_SECRET,
         webhook_secret=WEBHOOK_SECRET,
-        start_scan=lambda scan_id: pipeline.run(scan_id, run_analysis),
+        start_scan=lambda workspace, scan_id: ScanPipeline(repository.for_workspace(workspace)).run(scan_id, run_analysis),
     )
 
 

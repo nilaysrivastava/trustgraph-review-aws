@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import copy
 import gzip
 import json
 import random
+import time
 from collections.abc import Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
@@ -15,12 +17,13 @@ from botocore.config import Config
 from botocore.exceptions import ClientError
 from pydantic import BaseModel
 
+from backend.domain.auth import GUEST_SECONDS
 from backend.domain.models import AuditFilter, AuditRecord, CaseFilter, CaseRecord, Decision, ScanRecord
 from backend.repositories.base import SCORE_BANDS, TERMINAL, Claim, ConflictError, Counts, decode_cursor, encode_cursor
 from backend.shared.clock import utc_now
 from model_pipeline.contract import PAIR_LINK_CAP, RELATIONS
 
-KEY_FIELDS = frozenset({"PK", "SK", "entity", "GSI1PK", "GSI1SK", "GSI2PK", "GSI2SK"})
+KEY_FIELDS = frozenset({"PK", "SK", "entity", "GSI1PK", "GSI1SK", "GSI2PK", "GSI2SK", "expiresAt"})
 COUNTER_SHARDS = 10
 AUDIT_MONTHS = 24
 LAST = "\uffff"
@@ -56,7 +59,12 @@ def _condition_failed(error: ClientError) -> bool:
 
 
 class AwsRepository:
-    """DynamoDB single table plus S3 documents. Reads use GetItem and Query, never Scan."""
+    """DynamoDB single table plus S3 documents. Reads use GetItem and Query, never Scan.
+
+    A guest workspace is part of every partition key and object key, so one guest's query cannot return another's records.
+    """
+
+    workspace = ""
 
     def __init__(self, table_name: str, bucket_name: str) -> None:
         config = Config(connect_timeout=2, read_timeout=5, retries={"max_attempts": 4, "mode": "adaptive"}, max_pool_connections=32)
@@ -66,11 +74,22 @@ class AwsRepository:
         self.s3 = boto3.client("s3", config=config)
         self.bucket_name = bucket_name
 
+    def for_workspace(self, workspace: str) -> AwsRepository:
+        scoped = copy.copy(self)
+        scoped.workspace = workspace
+        return scoped
+
+    def _key(self, name: str) -> str:
+        return f"GUEST#{self.workspace}#{name}" if self.workspace else name
+
+    def _expiry(self) -> dict[str, int]:
+        """Guest records delete themselves a day after they are written. Staff records stay."""
+        return {"expiresAt": int(time.time()) + GUEST_SECONDS} if self.workspace else {}
+
     # Documents ---------------------------------------------------------------------------------------------------
 
-    @staticmethod
-    def _object_key(scan_id: str, kind: str) -> str:
-        return f"scans/{kind}/{scan_id}.json.gz"
+    def _object_key(self, scan_id: str, kind: str) -> str:
+        return f"guests/{self.workspace}/{kind}/{scan_id}.json.gz" if self.workspace else f"scans/{kind}/{scan_id}.json.gz"
 
     def put_document(self, scan_id: str, kind: str, payload: dict[str, Any]) -> None:
         self.s3.put_object(
@@ -90,13 +109,14 @@ class AwsRepository:
 
     def _scan_item(self, scan: ScanRecord) -> dict[str, Any]:
         return {
-            "PK": f"SCAN#{scan.scanId}",
+            "PK": self._key(f"SCAN#{scan.scanId}"),
             "SK": "META",
             "entity": "SCAN",
-            "GSI1PK": f"SCANMONTH#{scan.createdAt[:7]}",
+            "GSI1PK": self._key(f"SCANMONTH#{scan.createdAt[:7]}"),
             "GSI1SK": f"{scan.createdAt}#{scan.scanId}",
             # Nodes and edges can exceed DynamoDB's 400 KB item limit, so they live in S3.
             **scan.model_dump(mode="json", exclude={"nodes", "edges"}),
+            **self._expiry(),
         }
 
     def create_scan(self, scan: ScanRecord) -> None:
@@ -116,7 +136,7 @@ class AwsRepository:
         self._transact([{"Put": put}, *([self._count(counter)] if counter else [])], conflict)
 
     def get_scan(self, scan_id: str) -> ScanRecord | None:
-        item = self.table.get_item(Key={"PK": f"SCAN#{scan_id}", "SK": "META"}, ConsistentRead=True).get("Item")
+        item = self.table.get_item(Key={"PK": self._key(f"SCAN#{scan_id}"), "SK": "META"}, ConsistentRead=True).get("Item")
         if not item:
             return None
         scan = _load(ScanRecord, item)
@@ -125,7 +145,7 @@ class AwsRepository:
     def recent_scans(self, limit: int) -> list[ScanRecord]:
         items: list[dict[str, Any]] = []
         for month in _months_back(None, None, 3):
-            condition = Key("GSI1PK").eq(f"SCANMONTH#{month}")
+            condition = Key("GSI1PK").eq(self._key(f"SCANMONTH#{month}"))
             items += self.table.query(IndexName="GSI1", KeyConditionExpression=condition, ScanIndexForward=False, Limit=limit)["Items"]
             if len(items) >= limit:
                 break
@@ -134,12 +154,12 @@ class AwsRepository:
     # Cases -------------------------------------------------------------------------------------------------------
 
     def create_case(self, case: CaseRecord, audit: AuditRecord) -> bool:
-        key = f"CASE#{case.caseId}"
+        key = self._key(f"CASE#{case.caseId}")
         meta = {
             "PK": key,
             "SK": "META",
             "entity": "CASE",
-            "GSI1PK": f"CASESTATUS#{case.status}",
+            "GSI1PK": self._key(f"CASESTATUS#{case.status}"),
             "GSI1SK": f"{case.createdAt}#{case.caseId}",
             **case.model_dump(mode="json"),
         }
@@ -152,7 +172,7 @@ class AwsRepository:
         return True
 
     def get_case(self, case_id: str) -> CaseRecord | None:
-        item = self.table.get_item(Key={"PK": f"CASE#{case_id}", "SK": "META"}, ConsistentRead=True).get("Item")
+        item = self.table.get_item(Key={"PK": self._key(f"CASE#{case_id}"), "SK": "META"}, ConsistentRead=True).get("Item")
         return _load(CaseRecord, item) if item else None
 
     def list_cases(self, filters: CaseFilter, limit: int, cursor: str | None = None) -> tuple[list[CaseRecord], str | None]:
@@ -169,22 +189,23 @@ class AwsRepository:
         found: list[dict[str, Any]] = []
         # One partition per status. Without a status filter both are read and merged newest first.
         for status in [filters.status] if filters.status else ["open", "resolved"]:
-            partition = ("GSI1", "GSI1PK", "GSI1SK", f"CASESTATUS#{status}")
+            partition = ("GSI1", "GSI1PK", "GSI1SK", self._key(f"CASESTATUS#{status}"))
             found += self._newest(partition, conditions, filters.dateFrom, filters.dateTo, before, limit + 1)
         found.sort(key=lambda item: str(item["GSI1SK"]), reverse=True)
         return [_load(CaseRecord, item) for item in found[:limit]], _next_cursor(found, limit, "GSI1SK")
 
     def record_decision(self, case: CaseRecord, decision: Decision, audit: AuditRecord) -> CaseRecord:
         updated = case.model_copy(update={"decision": decision, "status": "resolved", "version": case.version + 1})
+        key = self._key(f"CASE#{case.caseId}")
         history = {
-            "PK": f"CASE#{case.caseId}",
+            "PK": key,
             "SK": f"DECISION#{updated.version:06d}",
             "entity": "DECISION",
             **decision.model_dump(mode="json"),
         }
         update = {
             "TableName": self.table.name,
-            "Key": _serialize({"PK": f"CASE#{case.caseId}", "SK": "META"}),
+            "Key": _serialize({"PK": key, "SK": "META"}),
             "UpdateExpression": "SET #status = :status, #version = :next, decision = :decision, GSI1PK = :partition",
             "ConditionExpression": "#version = :expected",
             "ExpressionAttributeNames": {"#status": "status", "#version": "version"},
@@ -194,7 +215,7 @@ class AwsRepository:
                     ":next": updated.version,
                     ":expected": case.version,
                     ":decision": decision.model_dump(mode="json"),
-                    ":partition": "CASESTATUS#resolved",
+                    ":partition": self._key("CASESTATUS#resolved"),
                 }
             ),
         }
@@ -211,12 +232,12 @@ class AwsRepository:
 
     # Audit -------------------------------------------------------------------------------------------------------
 
-    @staticmethod
-    def _audit_item(record: AuditRecord) -> dict[str, Any]:
+    def _audit_item(self, record: AuditRecord) -> dict[str, Any]:
         sort_key = f"{record.occurredAt}#{record.auditId}"
-        item = {"PK": f"AUDIT#{record.occurredAt[:7]}", "SK": sort_key, "entity": "AUDIT", **record.model_dump(mode="json")}
+        partition = self._key(f"AUDIT#{record.occurredAt[:7]}")
+        item = {"PK": partition, "SK": sort_key, "entity": "AUDIT", **record.model_dump(mode="json")}
         if record.caseId:
-            item |= {"GSI2PK": f"AUDITCASE#{record.caseId}", "GSI2SK": sort_key}
+            item |= {"GSI2PK": self._key(f"AUDITCASE#{record.caseId}"), "GSI2SK": sort_key}
         return item
 
     def put_audit(self, record: AuditRecord) -> None:
@@ -231,10 +252,11 @@ class AwsRepository:
         before = decode_cursor(cursor)
         found: list[dict[str, Any]] = []
         if filters.caseId:
-            partitions = [("GSI2", "GSI2PK", "GSI2SK", f"AUDITCASE#{filters.caseId}")]
+            partitions = [("GSI2", "GSI2PK", "GSI2SK", self._key(f"AUDITCASE#{filters.caseId}"))]
         else:
             newest = min((bound for bound in (before, filters.dateTo) if bound), default=None)
-            partitions = [("", "PK", "SK", f"AUDIT#{month}") for month in _months_back(newest, filters.dateFrom, AUDIT_MONTHS)]
+            months = _months_back(newest, filters.dateFrom, AUDIT_MONTHS)
+            partitions = [("", "PK", "SK", self._key(f"AUDIT#{month}")) for month in months]
         for partition in partitions:
             found += self._newest(partition, conditions, filters.dateFrom, filters.dateTo, before, limit + 1 - len(found))
             if len(found) > limit:
@@ -244,7 +266,8 @@ class AwsRepository:
     # Idempotency claims ------------------------------------------------------------------------------------------
 
     def claim(self, key: str, claim: Claim, now: int, expires_at: int) -> Claim | None:
-        item = {"PK": f"CLAIM#{key}", "SK": "META", "scanId": claim.scan_id, "fingerprint": claim.fingerprint, "expiresAt": expires_at}
+        address = {"PK": self._key(f"CLAIM#{key}"), "SK": "META"}
+        item = {**address, "scanId": claim.scan_id, "fingerprint": claim.fingerprint, "expiresAt": expires_at}
         try:
             # TTL deletion can lag by days, so an expired claim is also free to take.
             self.table.put_item(Item=item, ConditionExpression=Attr("PK").not_exists() | Attr("expiresAt").lte(now))
@@ -252,20 +275,36 @@ class AwsRepository:
         except ClientError as error:
             if not _condition_failed(error):
                 raise
-        existing = self.table.get_item(Key={"PK": item["PK"], "SK": "META"}, ConsistentRead=True).get("Item")
+        existing = self.table.get_item(Key=address, ConsistentRead=True).get("Item")
         if not existing:
             raise ConflictError("The request is being retried concurrently")
         return Claim(str(existing["scanId"]), str(existing["fingerprint"]))
 
     def extend_claim(self, key: str, expires_at: int) -> None:
         self.table.update_item(
-            Key={"PK": f"CLAIM#{key}", "SK": "META"},
+            Key={"PK": self._key(f"CLAIM#{key}"), "SK": "META"},
             UpdateExpression="SET expiresAt = :expires",
             ExpressionAttributeValues={":expires": expires_at},
         )
 
     def release(self, key: str) -> None:
-        self.table.delete_item(Key={"PK": f"CLAIM#{key}", "SK": "META"})
+        self.table.delete_item(Key={"PK": self._key(f"CLAIM#{key}"), "SK": "META"})
+
+    def take(self, allowance: str, limit: int, expires_at: int) -> bool:
+        if limit < 1:
+            return False  # the condition below always lets the first one through
+        try:
+            self.table.update_item(
+                Key={"PK": self._key(f"ALLOWANCE#{allowance}"), "SK": "META"},
+                UpdateExpression="ADD taken :one SET expiresAt = :expires",
+                ConditionExpression=Attr("taken").not_exists() | Attr("taken").lt(limit),
+                ExpressionAttributeValues={":one": 1, ":expires": expires_at},
+            )
+            return True
+        except ClientError as error:
+            if not _condition_failed(error):
+                raise
+            return False
 
     # Identifier history ------------------------------------------------------------------------------------------
 
@@ -274,8 +313,9 @@ class AwsRepository:
             for event in events:
                 for relation in RELATIONS:
                     if token := event.get(f"{relation}Token"):
-                        key = {"PK": f"LINK#{relation}#{token}", "SK": event["accountToken"]}
-                        batch.put_item(Item={**key, "entity": "LINK", "event": _to_dynamo(event), "expiresAt": expires_at})
+                        key = {"PK": self._key(f"LINK#{relation}#{token}"), "SK": event["accountToken"]}
+                        item = {**key, "entity": "LINK", "event": _to_dynamo(event), "expiresAt": expires_at}
+                        batch.put_item(Item=item | self._expiry())
 
     def linked_events(self, events: list[dict[str, Any]], now: int, limit: int) -> list[dict[str, Any]]:
         known = {event["eventId"] for event in events}
@@ -285,7 +325,7 @@ class AwsRepository:
 
         def read(entry: tuple[str, str]) -> list[dict[str, Any]]:
             relation, token = entry
-            condition = Key("PK").eq(f"LINK#{relation}#{token}")
+            condition = Key("PK").eq(self._key(f"LINK#{relation}#{token}"))
             items: list[dict[str, Any]] = self.table.query(KeyConditionExpression=condition, Limit=PAIR_LINK_CAP[relation])["Items"]
             return [json.loads(json.dumps(item["event"], default=_number)) for item in items if int(item["expiresAt"]) > now]
 
@@ -300,19 +340,22 @@ class AwsRepository:
         amounts = {key: value for key, value in (changes or {name: 1}).items() if value}
         names = {f"#n{index}": key for index, key in enumerate(amounts)}
         values = {f":n{index}": value for index, value in enumerate(amounts.values())}
+        expiry = {f":{name}": value for name, value in self._expiry().items()}
         return {
             "Update": {
                 "TableName": self.table.name,
-                "Key": _serialize({"PK": "COUNTERS", "SK": f"SHARD#{random.randrange(COUNTER_SHARDS)}"}),
-                "UpdateExpression": "ADD " + ", ".join(f"#n{index} :n{index}" for index in range(len(amounts))),
+                "Key": _serialize({"PK": self._key("COUNTERS"), "SK": f"SHARD#{random.randrange(COUNTER_SHARDS)}"}),
+                "UpdateExpression": "ADD "
+                + ", ".join(f"#n{index} :n{index}" for index in range(len(amounts)))
+                + (" SET expiresAt = :expiresAt" if expiry else ""),
                 "ExpressionAttributeNames": names,
-                "ExpressionAttributeValues": _serialize(values),
+                "ExpressionAttributeValues": _serialize(values | expiry),
             }
         }
 
     def counts(self) -> Counts:
         totals: dict[str, int] = {}
-        for item in self.table.query(KeyConditionExpression=Key("PK").eq("COUNTERS"))["Items"]:
+        for item in self.table.query(KeyConditionExpression=Key("PK").eq(self._key("COUNTERS")))["Items"]:
             for name, value in item.items():
                 if name not in KEY_FIELDS:
                     totals[name] = totals.get(name, 0) + int(value)
@@ -329,7 +372,8 @@ class AwsRepository:
     # Helpers -----------------------------------------------------------------------------------------------------
 
     def _insert(self, item: dict[str, Any]) -> dict[str, Any]:
-        return {"Put": {"TableName": self.table.name, "Item": _serialize(item), "ConditionExpression": "attribute_not_exists(PK)"}}
+        stored = _serialize(item | self._expiry())
+        return {"Put": {"TableName": self.table.name, "Item": stored, "ConditionExpression": "attribute_not_exists(PK)"}}
 
     def _transact(self, writes: list[dict[str, Any]], conflict: str) -> None:
         for attempt in range(5):

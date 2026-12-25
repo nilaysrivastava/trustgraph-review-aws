@@ -33,5 +33,15 @@ export function ProtectedPage({ children }: { children: ReactNode }) {
       </main>
     );
   }
-  return children;
+  return <>{auth.guest ? <GuestBar /> : null}{children}</>;
+}
+
+function GuestBar() {
+  const { username, switchReviewer } = useAuth();
+  return (
+    <aside className="guest-bar" aria-label="Guest workspace">
+      <p>You are <strong>{username}</strong> in a private workspace. Nobody else can see it, and it is deleted after a day.</p>
+      <button className="text-button" type="button" onClick={switchReviewer}>Switch to the other reviewer</button>
+    </aside>
+  );
 }

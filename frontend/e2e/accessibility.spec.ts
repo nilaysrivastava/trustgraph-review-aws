@@ -6,7 +6,7 @@ import { authenticate, mockDefaultApi } from "./fixtures";
 test("core routes have no automatically detectable accessibility violations", async ({ page }) => {
   await authenticate(page);
   await mockDefaultApi(page);
-  for (const path of ["/dashboard", "/scan", "/cases", "/cases/case-00000001", "/audit", "/architecture"]) {
+  for (const path of ["/dashboard", "/scan", "/cases", "/case?id=case-00000001", "/audit", "/architecture"]) {
     await page.goto(path);
     await expect(page.locator("main")).toBeVisible();
     const results = await new AxeBuilder({ page }).analyze();

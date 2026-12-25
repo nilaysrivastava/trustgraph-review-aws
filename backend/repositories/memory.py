@@ -13,7 +13,10 @@ from model_pipeline.contract import PAIR_LINK_CAP, RELATIONS
 class InMemoryRepository:
     """Thread-safe adapter for tests and the local server. State is lost on restart."""
 
-    def __init__(self) -> None:
+    def __init__(self, workspace: str = "") -> None:
+        self.workspace = workspace
+        self.workspaces: dict[str, InMemoryRepository] = {}
+        self.taken: Counter[str] = Counter()
         self.documents: dict[tuple[str, str], dict[str, Any]] = {}
         self.scans: dict[str, ScanRecord] = {}
         self.cases: dict[str, CaseRecord] = {}
@@ -21,6 +24,12 @@ class InMemoryRepository:
         self.claims: dict[str, tuple[Claim, int]] = {}
         self.links: dict[tuple[str, str], dict[str, tuple[dict[str, Any], int]]] = {}
         self._lock = threading.RLock()
+
+    def for_workspace(self, workspace: str) -> InMemoryRepository:
+        if workspace == self.workspace:
+            return self
+        with self._lock:
+            return self.workspaces.setdefault(workspace, InMemoryRepository(workspace))
 
     def put_document(self, scan_id: str, kind: str, payload: dict[str, Any]) -> None:
         with self._lock:
@@ -113,6 +122,13 @@ class InMemoryRepository:
     def release(self, key: str) -> None:
         with self._lock:
             self.claims.pop(key, None)
+
+    def take(self, allowance: str, limit: int, expires_at: int) -> bool:
+        with self._lock:
+            if self.taken[allowance] >= limit:
+                return False
+            self.taken[allowance] += 1
+            return True
 
     def save_links(self, events: list[dict[str, Any]], expires_at: int) -> None:
         with self._lock:

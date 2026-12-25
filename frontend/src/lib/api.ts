@@ -12,6 +12,8 @@ import {
   chatResponseSchema,
   type Decision,
   decisionSchema,
+  type GuestSession,
+  guestSessionSchema,
   type Metrics,
   metricsSchema,
   type Scan,
@@ -49,7 +51,11 @@ function errorKind(status: number): ApiErrorKind {
 }
 
 export class ApiClient {
-  constructor(private readonly tokenProvider: TokenProvider) {}
+  /** Guests call the same routes as staff under their own prefix. */
+  constructor(
+    private readonly tokenProvider: TokenProvider,
+    private readonly prefix: "/v1" | "/v1/guest" = "/v1",
+  ) {}
 
   private async request<T>(path: string, schema: z.ZodType<T>, init: RequestInit = {}, signal?: AbortSignal): Promise<T> {
     const { apiUrl } = getPublicConfig();
@@ -60,7 +66,7 @@ export class ApiClient {
     if (token) headers.set("authorization", `Bearer ${token}`);
     let response: Response;
     try {
-      response = await fetch(`${apiUrl}${path}`, { ...init, headers, signal, cache: "no-store" });
+      response = await fetch(`${apiUrl}${this.prefix}${path}`, { ...init, headers, signal, cache: "no-store" });
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") throw error;
       throw new ApiError("The API could not be reached. Check the connection and try again.", "network");
@@ -80,13 +86,17 @@ export class ApiClient {
     return parsed.data;
   }
 
+  openGuestSession(): Promise<GuestSession> {
+    return this.request("/session", guestSessionSchema, { method: "POST" });
+  }
+
   metrics(signal?: AbortSignal): Promise<Metrics> {
-    return this.request("/v1/metrics", metricsSchema, {}, signal);
+    return this.request("/metrics", metricsSchema, {}, signal);
   }
 
   createScan(payload: ScanRequest, idempotencyKey: string, signal?: AbortSignal): Promise<Scan> {
     return this.request(
-      "/v1/scans",
+      "/scans",
       scanSchema,
       { method: "POST", headers: { "x-idempotency-key": idempotencyKey }, body: JSON.stringify(payload) },
       signal,
@@ -94,20 +104,20 @@ export class ApiClient {
   }
 
   getScan(scanId: string, signal?: AbortSignal): Promise<Scan> {
-    return this.request(`/v1/scans/${encodeURIComponent(scanId)}`, scanSchema, {}, signal);
+    return this.request(`/scans/${encodeURIComponent(scanId)}`, scanSchema, {}, signal);
   }
 
   listCases(params: URLSearchParams, signal?: AbortSignal): Promise<CasePage> {
     const query = params.toString();
-    return this.request(`/v1/cases${query ? `?${query}` : ""}`, casePageSchema, {}, signal);
+    return this.request(`/cases${query ? `?${query}` : ""}`, casePageSchema, {}, signal);
   }
 
   getCase(caseId: string, signal?: AbortSignal): Promise<CaseDetail> {
-    return this.request(`/v1/cases/${encodeURIComponent(caseId)}`, caseDetailSchema, {}, signal);
+    return this.request(`/cases/${encodeURIComponent(caseId)}`, caseDetailSchema, {}, signal);
   }
 
   decide(caseId: string, decision: "flag" | "clear", reason: string, expectedVersion: number): Promise<Decision> {
-    return this.request(`/v1/cases/${encodeURIComponent(caseId)}/decision`, decisionSchema, {
+    return this.request(`/cases/${encodeURIComponent(caseId)}/decision`, decisionSchema, {
       method: "POST",
       body: JSON.stringify({ decision, reason, expectedVersion }),
     });
@@ -115,7 +125,7 @@ export class ApiClient {
 
   chat(caseId: string, question: string, signal?: AbortSignal): Promise<ChatResponse> {
     return this.request(
-      `/v1/cases/${encodeURIComponent(caseId)}/chat`,
+      `/cases/${encodeURIComponent(caseId)}/chat`,
       chatResponseSchema,
       { method: "POST", body: JSON.stringify({ question }) },
       signal,
@@ -124,7 +134,7 @@ export class ApiClient {
 
   listAudit(params: URLSearchParams, signal?: AbortSignal): Promise<AuditPage> {
     const query = params.toString();
-    return this.request(`/v1/audit${query ? `?${query}` : ""}`, auditPageSchema, {}, signal);
+    return this.request(`/audit${query ? `?${query}` : ""}`, auditPageSchema, {}, signal);
   }
 }
 

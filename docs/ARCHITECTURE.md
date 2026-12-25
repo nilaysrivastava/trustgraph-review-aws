@@ -2,7 +2,9 @@
 
 ```mermaid
 flowchart LR
+    Site[Static website on Amplify] --> API
     Analyst -->|Cognito JWT with role| API[API Gateway + API Lambda]
+    Guest -->|signed one-day session| API
     Sender[Payment system] -->|signed webhook| API
     API -->|tokenized batch| S3[(S3)]
     API -->|scan record, idempotency claim| DDB[(DynamoDB)]
@@ -10,7 +12,7 @@ flowchart LR
     Bus --> SF[Step Functions Express]
     Bus -.->|undeliverable| DLQ[SQS dead letters + alarm]
     SF -->|1 prepare| W[Workflow Lambda]
-    SF -->|2 score| M[Inference image]
+    SF -->|2 score| M[Inference Lambda]
     SF -->|3 finalize| W
     W <--> DDB
     W <--> S3
@@ -27,7 +29,7 @@ flowchart LR
 3. **Score.** Build the account-identifier graph, score each account, group flagged accounts into rings, and explain each ring.
 4. **Finalize.** Open one case per ring, remember the batch's identifiers, and mark the scan done.
 
-States pass only the scan ID; documents live in S3. Each step can run twice safely, because EventBridge and Express workflows deliver at least
+States pass only the scan and workspace IDs; documents live in S3. Each step can run twice safely, because EventBridge and Express workflows deliver at least
 once: case IDs are derived from scan and members, writes are conditional, and a finished scan cannot be reopened.
 
 ## DynamoDB: one table
@@ -42,6 +44,9 @@ once: case IDs are derived from scan and members, writes are conditional, and a 
 | Idempotency claim (expires) | `CLAIM#hash` | `META` | |
 | Identifier history (expires) | `LINK#type#token` | account token | |
 | Dashboard counters | `COUNTERS` | `SHARD#0-9` | |
+
+A guest's items have the same shape with `GUEST#workspace#` in front of every partition key and an expiry of one day. Their documents live under
+`guests/workspace/` in S3. `ALLOWANCE#` items count guest scans.
 
 - A decision, the case change, the audit event and the counters commit in **one transaction**. There is no state in which one exists
   without the others.

@@ -15,7 +15,7 @@ if [[ -n "$matches" ]]; then
   exit 1
 fi
 
-unexpected_env="$(find . -type f \( -name '.env' -o -name '.env.*' \) -not -name '.env.example' -not -path '*/node_modules/*' -not -path '*/.next/*' -print)"
+unexpected_env="$(find . -type f \( -name '.env' -o -name '.env.*' \) -not -path '*/node_modules/*' -not -path '*/.next/*' -print)"
 if [[ -n "$unexpected_env" ]]; then
   printf '%s\n' "$unexpected_env"
   echo "Unexpected environment file found." >&2

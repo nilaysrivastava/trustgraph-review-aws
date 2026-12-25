@@ -23,12 +23,15 @@ test("sign-in never redirects to another site", async ({ page }) => {
 
 test("dashboard exposes loading, empty, error, and schema mismatch states", async ({ page }) => {
   await authenticate(page);
+  let answer = () => {};
+  const seen = new Promise<void>((resolve) => { answer = resolve; });
   await page.route("http://127.0.0.1:3001/v1/metrics", async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    await seen;
     await json(route, { ...metrics, recentScans: [], recentCases: [] });
   });
   await page.goto("/dashboard");
   await expect(page.locator("[aria-busy=true]").first()).toBeVisible();
+  answer();
   await expect(page.getByText("No scans yet")).toBeVisible();
 
   await page.unroute("http://127.0.0.1:3001/v1/metrics");

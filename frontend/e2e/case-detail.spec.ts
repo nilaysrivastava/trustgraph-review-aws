@@ -13,7 +13,7 @@ test("case detail shows evidence, provenance, supported and unavailable chat ans
       ? { answer: "The stored evidence does not support that claim.", evidenceIds: [], source: "evidence_gate" }
       : { answer: "The degree evidence supports review.", evidenceIds: ["evidence-01"], source: "bedrock" });
   });
-  await page.goto(`/cases/${caseRecord.caseId}`);
+  await page.goto(`/case?id=${caseRecord.caseId}`);
   await expect(page.getByText("This account shares a tokenized device with another account.")).toBeVisible();
   await expect(page.getByText(/77% cosine similarity/)).toBeVisible();
   await expect(page.getByText(/resolved case embedding/i)).toBeVisible();
@@ -35,7 +35,7 @@ test("human decision validates, confirms, preserves recommendation, and refreshe
     detail = { ...caseDetail, status: "resolved", version: 1, decision };
     return json(route, decision, 201);
   });
-  await page.goto(`/cases/${caseRecord.caseId}`);
+  await page.goto(`/case?id=${caseRecord.caseId}`);
   const confirm = page.getByRole("button", { name: /review and confirm/i });
   await expect(confirm).toBeDisabled();
   await page.getByLabel("Decision reason").fill("Evidence supports an explained relationship.");
@@ -54,7 +54,7 @@ test("only a different reviewer is offered to overturn a decision", async ({ pag
   let detail: Record<string, unknown> = { ...caseDetail, status: "resolved", version: 1, decision };
   await page.route(`http://127.0.0.1:3001/v1/cases/${caseRecord.caseId}`, (route) => json(route, detail));
   await page.route(`http://127.0.0.1:3001/v1/scans/${scan.scanId}`, (route) => json(route, scan));
-  await page.goto(`/cases/${caseRecord.caseId}`);
+  await page.goto(`/case?id=${caseRecord.caseId}`);
   await expect(page.getByText("Only a different reviewer can overturn your decision.")).toBeVisible();
   await expect(page.getByRole("button", { name: /overturn/i })).toHaveCount(0);
 
@@ -73,7 +73,7 @@ test("decision conflict shows safe concurrency feedback", async ({ page }) => {
   await page.route(`http://127.0.0.1:3001/v1/cases/${caseRecord.caseId}`, (route) => json(route, caseDetail));
   await page.route(`http://127.0.0.1:3001/v1/scans/${scan.scanId}`, (route) => json(route, scan));
   await page.route(`http://127.0.0.1:3001/v1/cases/${caseRecord.caseId}/decision`, (route) => json(route, { code: "CONFLICT", message: "Case changed.", requestId: "req-conflict" }, 409));
-  await page.goto(`/cases/${caseRecord.caseId}`);
+  await page.goto(`/case?id=${caseRecord.caseId}`);
   await page.getByLabel("Decision reason").fill("This is a complete independent review reason.");
   await page.getByRole("button", { name: /review and confirm/i }).click();
   await page.getByRole("button", { name: "Confirm decision" }).click();

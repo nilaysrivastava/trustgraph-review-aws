@@ -6,28 +6,26 @@ Metadata:
   AWSToolsMetrics:
     AWSAgentToolkit: aws-cloudformation@3
   com.aws.cloudformation.Context:
-    arch: HTTP API -> Lambda/EventBridge -> Express workflow -> deterministic inference; Cognito protects analyst routes
+    arch: static site -> HTTP API -> Lambda/EventBridge -> Express workflow -> inference; Cognito protects staff routes, signed sessions guest routes
     must:
-      - preserve bootstrap logical IDs for ECR and deployment artifacts
-      - keep secrets external and CORS restricted to one explicit origin
+      - preserve bootstrap logical IDs for deployment artifacts and the web app
+      - let Secrets Manager generate every secret and keep CORS restricted to one explicit origin
     ref: [{at: docs/DEPLOYMENT.md, has: deployment order and ownership constraints, scope: shared}]
 
 Parameters:
   StageName: {Type: String, Default: dev, AllowedPattern: "^[a-z0-9-]+$"}
-  AllowedOrigin: {Type: String, Default: "http://localhost:3000", AllowedPattern: "^https?://[^*]+$"}
+  AllowedOrigin: {Type: String, AllowedPattern: "^https?://[^*]+$", Description: Origin of the web app - the WebUrl output of the bootstrap step}
+  GuestScansPerDay: {Type: Number, Default: 200, MinValue: 0, Description: Cap on the scans of all guests together; 0 stops guest scans}
+  InferenceConcurrency: {Type: Number, Default: 0, MinValue: 0, Description: Reserved concurrency for scoring; 0 reserves none and is required while the account limit is 10}
   BedrockModelId: {Type: String, Default: "", Description: Optional model or inference profile ID; empty answers questions by quoting evidence}
-  BedrockResourceArns: {Type: CommaDelimitedList, Default: "arn:aws:bedrock:ap-south-1::foundation-model/none", Description: "Exact model and inference profile ARNs the API may invoke; required with BedrockModelId"}
-  InferenceImageUri:
-    Type: String
-    Description: Immutable full-commit-SHA image in the stack-managed inference repository
-    AllowedPattern: '^[0-9]{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com/trustgraph-inference-[a-z0-9-]+:[0-9a-f]{40}$'
-  WebhookSecretArn: {Type: String, Description: ARN of an existing Secrets Manager webhook HMAC secret}
-  TokenizationSecretArn: {Type: String, Description: ARN of an existing Secrets Manager tokenization HMAC key}
+  BedrockResourceArns: {Type: CommaDelimitedList, Default: "arn:aws:bedrock:*::foundation-model/none", Description: "Exact model and inference profile ARNs the API may invoke; required with BedrockModelId"}
+  ReleaseCommit: {Type: String, AllowedPattern: "^[0-9a-f]{40}$", Description: Git commit the packages were built from - reported by the health check}
   AlarmTopicArn: {Type: String, Default: "", Description: Optional existing SNS alarm topic ARN}
 
 Conditions:
   HasAlarmTopic: !Not [!Equals [!Ref AlarmTopicArn, ""]]
   HasBedrock: !Not [!Equals [!Ref BedrockModelId, ""]]
+  ReservesConcurrency: !Not [!Equals [!Ref InferenceConcurrency, 0]]
 
 Globals:
   Function:
@@ -37,7 +35,7 @@ Globals:
     Environment:
       Variables:
         APP_STAGE: !Ref StageName
-        APP_VERSION: release-candidate
+        APP_VERSION: !Ref ReleaseCommit
         TABLE_NAME: !Ref ApplicationTable
         ARTIFACT_BUCKET: !Ref ArtifactBucket
 
@@ -53,6 +51,10 @@ Resources:
         AllowMethods: [GET, POST, OPTIONS]
         MaxAge: 600
       DefaultRouteSettings: {ThrottlingRateLimit: 25, ThrottlingBurstLimit: 50}
+      RouteSettings:
+        "POST /v1/guest/session": {ThrottlingRateLimit: 1, ThrottlingBurstLimit: 5}
+        "POST /v1/guest/{proxy+}": {ThrottlingRateLimit: 2, ThrottlingBurstLimit: 5}
+        "GET /v1/guest/{proxy+}": {ThrottlingRateLimit: 10, ThrottlingBurstLimit: 20}
       Auth:
         DefaultAuthorizer: CognitoAuthorizer
         Authorizers:
@@ -85,14 +87,15 @@ Resources:
         Variables:
           EVENT_BUS_NAME: !Ref ScanEventBus
           BEDROCK_MODEL_ID: !Ref BedrockModelId
-          WEBHOOK_SECRET_REFERENCE: !Ref WebhookSecretArn
-          TOKENIZATION_SECRET_REFERENCE: !Ref TokenizationSecretArn
+          GUEST_SCANS_PER_DAY: !Ref GuestScansPerDay
+          WEBHOOK_SECRET_REFERENCE: !Ref WebhookSecret
+          TOKENIZATION_SECRET_REFERENCE: !Ref TokenizationSecret
       Policies:
         - !Ref DataAccessPolicy
         - Statement:
-            - {Sid: ReadConfiguredSecrets, Effect: Allow, Action: "secretsmanager:GetSecretValue", Resource: [!Ref WebhookSecretArn, !Ref TokenizationSecretArn]}
+            - {Sid: ReadConfiguredSecrets, Effect: Allow, Action: "secretsmanager:GetSecretValue", Resource: [!Ref WebhookSecret, !Ref TokenizationSecret]}
             - {Sid: PublishScanRequests, Effect: Allow, Action: "events:PutEvents", Resource: !GetAtt ScanEventBus.Arn}
-            - {Sid: ReleaseIdempotencyClaims, Effect: Allow, Action: "dynamodb:DeleteItem", Resource: !GetAtt ApplicationTable.Arn, Condition: {"ForAllValues:StringLike": {"dynamodb:LeadingKeys": ["CLAIM#*"]}}}
+            - {Sid: ReleaseIdempotencyClaims, Effect: Allow, Action: "dynamodb:DeleteItem", Resource: !GetAtt ApplicationTable.Arn, Condition: {"ForAllValues:StringLike": {"dynamodb:LeadingKeys": ["CLAIM#*", "GUEST#*#CLAIM#*"]}}}
             - !If
               - HasBedrock
               - {Sid: ConverseConfiguredModel, Effect: Allow, Action: "bedrock:InvokeModel", Resource: !Ref BedrockResourceArns}
@@ -107,6 +110,10 @@ Resources:
         Chat: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Method: POST, Path: "/v1/cases/{caseId}/chat"}}
         Audit: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Method: GET, Path: /v1/audit}}
         Metrics: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Method: GET, Path: /v1/metrics}}
+        # Guests reach the same handlers. The function itself checks their signed session before anything else.
+        GuestSession: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Method: POST, Path: /v1/guest/session, Auth: {Authorizer: NONE}}}
+        GuestRead: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Method: GET, Path: "/v1/guest/{proxy+}", Auth: {Authorizer: NONE}}}
+        GuestWrite: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Method: POST, Path: "/v1/guest/{proxy+}", Auth: {Authorizer: NONE}}}
 
   WorkflowFunction:
     Type: AWS::Serverless::Function
@@ -122,13 +129,15 @@ Resources:
 
   InferenceFunction:
     Type: AWS::Serverless::Function
+    Metadata: {BuildMethod: makefile}
     Properties:
-      PackageType: Image
-      ImageUri: !Ref InferenceImageUri
+      CodeUri: ../
+      Runtime: python3.12
       Architectures: [arm64]
+      Handler: inference.app.handler
       MemorySize: 1024
       Timeout: 60
-      ReservedConcurrentExecutions: 5
+      ReservedConcurrentExecutions: !If [ReservesConcurrency, !Ref InferenceConcurrency, !Ref "AWS::NoValue"]
       Policies: [!Ref DataAccessPolicy]
 
   DataAccessPolicy:
@@ -146,18 +155,8 @@ Resources:
             Effect: Deny
             Action: ["dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:BatchWriteItem"]
             Resource: !GetAtt ApplicationTable.Arn
-            Condition: {"ForAnyValue:StringLike": {"dynamodb:LeadingKeys": ["AUDIT#*"]}}
-          - {Sid: ScanDocuments, Effect: Allow, Action: ["s3:GetObject", "s3:PutObject"], Resource: !Sub "${ArtifactBucket.Arn}/scans/*"}
-
-  InferenceRepository:
-    Type: AWS::ECR::Repository
-    Properties:
-      RepositoryName: !Sub "trustgraph-inference-${StageName}"
-      ImageScanningConfiguration: {ScanOnPush: true}
-      ImageTagMutability: IMMUTABLE
-      EncryptionConfiguration: {EncryptionType: AES256}
-      LifecyclePolicy:
-        LifecyclePolicyText: '{"rules":[{"rulePriority":1,"description":"retain ten images","selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":10},"action":{"type":"expire"}}]}'
+            Condition: {"ForAnyValue:StringLike": {"dynamodb:LeadingKeys": ["AUDIT#*", "GUEST#*#AUDIT#*"]}}
+          - {Sid: ScanDocuments, Effect: Allow, Action: ["s3:GetObject", "s3:PutObject"], Resource: [!Sub "${ArtifactBucket.Arn}/scans/*", !Sub "${ArtifactBucket.Arn}/guests/*"]}
 
   DeploymentArtifactsBucket:
     Type: AWS::S3::Bucket
@@ -197,7 +196,7 @@ Resources:
     Type: AWS::Serverless::StateMachine
     Metadata:
       com.aws.cloudformation.Context:
-        why: states carry only the scan ID, because a 500-event batch can exceed the 256 KB state limit
+        why: states carry only the scan and workspace IDs, because a 500-event batch can exceed the 256 KB state limit
     Properties:
       Type: EXPRESS
       Tracing: {Enabled: true}
@@ -208,7 +207,7 @@ Resources:
           Prepare:
             Type: Task
             Resource: arn:aws:states:::lambda:invoke
-            Parameters: {FunctionName: !GetAtt WorkflowFunction.Arn, Payload: {"scanId.$": "$.scanId", step: prepare}}
+            Parameters: {FunctionName: !GetAtt WorkflowFunction.Arn, Payload: {"scanId.$": "$.scanId", "workspace.$": "$.workspace", step: prepare}}
             OutputPath: $.Payload
             Retry:
               - {ErrorEquals: [ConflictError], MaxAttempts: 0}
@@ -218,7 +217,7 @@ Resources:
           Score:
             Type: Task
             Resource: arn:aws:states:::lambda:invoke
-            Parameters: {FunctionName: !GetAtt InferenceFunction.Arn, Payload: {"scanId.$": "$.scanId"}}
+            Parameters: {FunctionName: !GetAtt InferenceFunction.Arn, Payload: {"scanId.$": "$.scanId", "workspace.$": "$.workspace"}}
             OutputPath: $.Payload
             Retry:
               - {ErrorEquals: [ConflictError], MaxAttempts: 0}
@@ -228,7 +227,7 @@ Resources:
           Finalize:
             Type: Task
             Resource: arn:aws:states:::lambda:invoke
-            Parameters: {FunctionName: !GetAtt WorkflowFunction.Arn, Payload: {"scanId.$": "$.scanId", step: finalize}}
+            Parameters: {FunctionName: !GetAtt WorkflowFunction.Arn, Payload: {"scanId.$": "$.scanId", "workspace.$": "$.workspace", step: finalize}}
             OutputPath: $.Payload
             Retry:
               - {ErrorEquals: [ConflictError], MaxAttempts: 0}
@@ -238,7 +237,7 @@ Resources:
           RecordFailure:
             Type: Task
             Resource: arn:aws:states:::lambda:invoke
-            Parameters: {FunctionName: !GetAtt WorkflowFunction.Arn, Payload: {"scanId.$": "$.scanId", step: fail}}
+            Parameters: {FunctionName: !GetAtt WorkflowFunction.Arn, Payload: {"scanId.$": "$.scanId", "workspace.$": "$.workspace", step: fail}}
             Retry:
               - {ErrorEquals: [ConflictError], MaxAttempts: 0}
               - {ErrorEquals: [States.ALL], IntervalSeconds: 2, MaxAttempts: 3, BackoffRate: 2, JitterStrategy: FULL}
@@ -289,7 +288,11 @@ Resources:
     Type: AWS::Cognito::UserPool
     Properties:
       UserPoolName: !Sub "trustgraph-${StageName}"
-      AdminCreateUserConfig: {AllowAdminCreateUserOnly: true}
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: true
+        InviteMessageTemplate:
+          EmailSubject: Your TrustGraph Review account
+          EmailMessage: !Sub 'Sign in at <a href="${AllowedOrigin}/login">${AllowedOrigin}/login</a> as {username} with the temporary password <b>{####}</b> and choose your own. It expires in 7 days.'
       AutoVerifiedAttributes: [email]
       UsernameAttributes: [email]
       MfaConfiguration: OPTIONAL
@@ -345,6 +348,7 @@ Resources:
           - {Id: expire-inputs, Status: Enabled, Prefix: scans/input/, ExpirationInDays: 7, NoncurrentVersionExpiration: {NoncurrentDays: 7}}
           - {Id: expire-windows, Status: Enabled, Prefix: scans/window/, ExpirationInDays: 7, NoncurrentVersionExpiration: {NoncurrentDays: 7}}
           - {Id: expire-analyses, Status: Enabled, Prefix: scans/analysis/, ExpirationInDays: 7, NoncurrentVersionExpiration: {NoncurrentDays: 7}}
+          - {Id: expire-guests, Status: Enabled, Prefix: guests/, ExpirationInDays: 1, NoncurrentVersionExpiration: {NoncurrentDays: 1}}
   ArtifactBucketPolicy:
     Type: AWS::S3::BucketPolicy
     Properties:
@@ -358,6 +362,47 @@ Resources:
             Action: "s3:*"
             Resource: [!GetAtt ArtifactBucket.Arn, !Sub "${ArtifactBucket.Arn}/*"]
             Condition: {Bool: {"aws:SecureTransport": "false"}}
+
+  TokenizationSecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: Key behind the tokens that replace identifiers. Losing it breaks every link to stored history
+      GenerateSecretString: {PasswordLength: 64, ExcludePunctuation: true}
+  WebhookSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: Key a payment system signs its webhooks with
+      GenerateSecretString: {PasswordLength: 64, ExcludePunctuation: true}
+
+  WebApp:
+    Type: AWS::Amplify::App
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: static files need no server, so the pages carry no per-request nonce and inline scripts stay allowed
+        must: [keep connect-src limited to this API and Cognito so injected code cannot send data elsewhere]
+    Properties:
+      Name: !Sub "trustgraph-${StageName}"
+      Platform: WEB
+      CustomRules: [{Source: "/<*>", Target: /404.html, Status: "404"}]
+      CustomHeaders: !Sub |
+        customHeaders:
+          - pattern: "**"
+            headers:
+              - key: Content-Security-Policy
+                value: "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://${HttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix} https://cognito-idp.${AWS::Region}.amazonaws.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+              - key: Referrer-Policy
+                value: same-origin
+              - key: X-Content-Type-Options
+                value: nosniff
+              - key: Permissions-Policy
+                value: camera=(), microphone=(), geolocation=()
+              - key: Strict-Transport-Security
+                value: max-age=63072000; includeSubDomains
+  WebBranch:
+    Type: AWS::Amplify::Branch
+    Properties: {AppId: !GetAtt WebApp.AppId, BranchName: main, Stage: PRODUCTION, EnableAutoBuild: false}
 
   HealthLogGroup: {Type: AWS::Logs::LogGroup, Properties: {LogGroupName: !Sub "/aws/lambda/${HealthFunction}", RetentionInDays: 14}}
   ApiLogGroup: {Type: AWS::Logs::LogGroup, Properties: {LogGroupName: !Sub "/aws/lambda/${ApiFunction}", RetentionInDays: 30}}
@@ -422,6 +467,8 @@ Resources:
       AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref "AWS::NoValue"]
 
 Outputs:
+  WebUrl: {Value: !Sub "https://${WebBranch.BranchName}.${WebApp.DefaultDomain}"}
+  WebAppId: {Value: !GetAtt WebApp.AppId}
   ApiUrl: {Value: !Sub "https://${HttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/${StageName}"}
   AwsRegion: {Value: !Ref "AWS::Region"}
   UserPoolId: {Value: !Ref UserPool}
@@ -430,5 +477,5 @@ Outputs:
   ArtifactBucketName: {Value: !Ref ArtifactBucket}
   EventBusName: {Value: !Ref ScanEventBus}
   StateMachineArn: {Value: !Ref ScanStateMachine}
-  InferenceRepositoryUri: {Value: !GetAtt InferenceRepository.RepositoryUri}
   DeploymentArtifactsBucketName: {Value: !Ref DeploymentArtifactsBucket}
+  WebhookSecretArn: {Value: !Ref WebhookSecret}

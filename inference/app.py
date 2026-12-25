@@ -14,12 +14,13 @@ _model = RiskModel()
 
 
 @cache
-def _pipeline() -> ScanPipeline:
-    return ScanPipeline(AwsRepository(os.environ["TABLE_NAME"], os.environ["ARTIFACT_BUCKET"]))
+def _repository() -> AwsRepository:
+    return AwsRepository(os.environ["TABLE_NAME"], os.environ["ARTIFACT_BUCKET"])
 
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     del context
-    scan_id = str(event["scanId"])
-    _pipeline().score(scan_id, lambda events, history: analyze(_model, events, history))
-    return {"scanId": scan_id}
+    scan_id, workspace = str(event["scanId"]), str(event["workspace"])
+    pipeline = ScanPipeline(_repository().for_workspace(workspace))
+    pipeline.score(scan_id, lambda events, history: analyze(_model, events, history))
+    return {"scanId": scan_id, "workspace": workspace}

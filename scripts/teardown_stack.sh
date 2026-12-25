@@ -3,7 +3,7 @@ set -euo pipefail
 
 stack_name="${1:-}"
 confirmation="${2:-}"
-region="${3:-ap-south-1}"
+region="${3:-ap-southeast-2}"
 if [[ ! "$stack_name" =~ ^[A-Za-z][A-Za-z0-9-]{2,127}$ ]] || [[ "$confirmation" != "--confirm=$stack_name" ]]; then
   echo "Usage: $0 <explicit-stack-name> --confirm=<same-stack-name> [region]" >&2
   exit 2

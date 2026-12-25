@@ -2,7 +2,7 @@
 set -euo pipefail
 
 stack_name="${1:-}"
-region="${2:-ap-south-1}"
+region="${2:-ap-southeast-2}"
 if [[ ! "$stack_name" =~ ^[A-Za-z][A-Za-z0-9-]{2,127}$ ]]; then
   echo "Usage: $0 <explicit-stack-name> [region]" >&2
   exit 2

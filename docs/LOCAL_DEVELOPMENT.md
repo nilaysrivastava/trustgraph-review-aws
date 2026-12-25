@@ -1,6 +1,6 @@
 # Local development
 
-Needs Python 3.12 and Node 22.13 or newer. Docker is only for building the inference image.
+Needs Python 3.12 and Node 22.13 or newer.
 
 ```bash
 make install

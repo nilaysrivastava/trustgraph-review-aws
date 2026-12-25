@@ -21,11 +21,11 @@ REPOSITORY = InMemoryRepository()
 MODEL = RiskModel()
 
 
-def start_scan(scan_id: str) -> None:
+def start_scan(workspace: str, scan_id: str) -> None:
     """Run the real pipeline on a thread, slowly enough for the browser to observe each stored state."""
 
     def run() -> None:
-        pipeline = ScanPipeline(REPOSITORY)
+        pipeline = ScanPipeline(REPOSITORY.for_workspace(workspace))
         time.sleep(0.6)
         pipeline.prepare(scan_id)
         time.sleep(1.0)

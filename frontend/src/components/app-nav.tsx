@@ -38,7 +38,7 @@ export function AppNav() {
             </Link>
           ))}
           {auth.status === "authenticated" ? (
-            <button className="nav-signout" type="button" onClick={() => void auth.signOut()}>Sign out</button>
+            <button className="nav-signout" type="button" onClick={() => void auth.signOut()}>{auth.guest ? "End demo" : "Sign out"}</button>
           ) : (
             <Link href="/login">Sign in</Link>
           )}

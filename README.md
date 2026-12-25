@@ -71,7 +71,7 @@ flowchart TB
     API -->|scan ID only| EB[EventBridge]
     EB --> P
     subgraph SF["Step Functions"]
-        P[1 Find linked history] --> M[2 Score in a container] --> O[3 Open cases]
+        P[1 Find linked history] --> M[2 Score with the model] --> O[3 Open cases]
     end
     SF <--> S3
     SF <--> DB

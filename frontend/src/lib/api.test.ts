@@ -25,6 +25,13 @@ describe("ApiClient", () => {
     expect(headers.get("x-request-id")).toBeTruthy();
   });
 
+  it("sends guest requests only to the guest routes", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(JSON.stringify(metrics), { status: 200 }));
+    await new ApiClient(async () => "guest-token", "/v1/guest").metrics();
+    await new ApiClient(async () => "staff-token").metrics();
+    expect(fetchMock.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(["/v1/guest/metrics", "/v1/metrics"]);
+  });
+
   it("does not invent values when the API schema is wrong", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ scans: 99 }), { status: 200 }));
     const client = new ApiClient(async () => undefined);

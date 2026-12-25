@@ -149,6 +149,11 @@ export const chatResponseSchema = z
   })
   .strict();
 
+export const guestSessionSchema = z
+  .object({ expiresAt: z.number().int(), reviewers: z.array(z.object({ id: z.string(), token: z.string() }).strict()).length(2) })
+  .strict();
+
+export type GuestSession = z.infer<typeof guestSessionSchema>;
 export type ScanRequest = z.infer<typeof scanRequestSchema>;
 export type Scan = z.infer<typeof scanSchema>;
 export type GraphNode = z.infer<typeof nodeSchema>;

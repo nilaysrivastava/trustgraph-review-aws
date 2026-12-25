@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: TrustGraph Review API
   version: 2.0.0
-  description: Human-in-the-loop review of linked-account payment risk. Synthetic data only. Analysts read and write; auditors read.
+  description: Human-in-the-loop review of linked-account payment risk. Synthetic data only. Analysts read and write; auditors read; guests work in a private workspace that lasts a day.
 servers:
   - url: https://example.execute-api.ap-south-1.amazonaws.com/dev
     description: Placeholder shape only; no deployment is claimed.
@@ -86,6 +86,29 @@ paths:
         content: {application/json: {schema: {type: object, additionalProperties: false, required: [question], properties: {question: {type: string, minLength: 1, maxLength: 1000}}}}}
       responses:
         "200": {description: Evidence-bounded response, content: {application/json: {schema: {$ref: "#/components/schemas/ChatResponse"}}}}
+  /v1/guest/session:
+    post:
+      security: []
+      description: Open an empty private workspace for 24 hours. The two reviewers can overturn each other's decisions.
+      responses:
+        "201": {description: Guest session, content: {application/json: {schema: {$ref: "#/components/schemas/GuestSession"}}}}
+  /v1/guest/{proxy+}:
+    parameters: [{name: proxy+, in: path, required: true, description: "Rest of the path of any staff route, such as `cases/{caseId}`", schema: {type: string}}]
+    get:
+      security: [{guestSession: []}]
+      description: Any GET route above except the health check, with the same parameters and responses, limited to the guest's own workspace.
+      responses:
+        "200": {description: As the staff route}
+        "401": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+    post:
+      security: [{guestSession: []}]
+      description: Any POST route above except the webhook. Ten scans per workspace and a daily total for all guests.
+      responses:
+        "202": {description: As the staff route}
+        "401": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "429": {$ref: "#/components/responses/Error"}
   /v1/audit:
     get:
       parameters:
@@ -105,6 +128,7 @@ paths:
 components:
   securitySchemes:
     cognitoJwt: {type: http, scheme: bearer, bearerFormat: JWT}
+    guestSession: {type: http, scheme: bearer, description: Token from `/v1/guest/session`}
   parameters:
     Limit: {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 25}}
     Cursor: {name: cursor, in: query, schema: {type: string}}
@@ -117,6 +141,10 @@ components:
       type: object
       required: [status, service, stage, version, timestamp]
       properties: {status: {const: ok}, service: {type: string}, stage: {type: string}, version: {type: string}, timestamp: {type: string, format: date-time}}
+    GuestSession:
+      type: object
+      required: [expiresAt, reviewers]
+      properties: {expiresAt: {type: integer, description: Unix time}, reviewers: {type: array, minItems: 2, maxItems: 2, items: {type: object, required: [id, token], properties: {id: {type: string}, token: {type: string}}}}}
     PaymentEvent:
       type: object
       additionalProperties: false
