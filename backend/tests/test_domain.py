@@ -73,7 +73,7 @@ def case() -> CaseRecord:
 
 
 def test_chat_sends_the_question_without_identifiers(case: CaseRecord) -> None:
-    """The first version never sent the question at all, so the model could not answer it."""
+    """The model must receive the question, with identifiers removed."""
     client = FakeBedrock({"supported": True, "answer": "4 of 5 accounts share a card.", "evidenceIds": ["evd-1", "invented"]})
     result = answer(client, "model", case, "Does asha@upi share a card?")
     prompt = client.request["messages"][0]["content"][0]["text"]

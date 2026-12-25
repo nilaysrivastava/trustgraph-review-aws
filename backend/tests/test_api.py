@@ -107,7 +107,7 @@ def test_everyday_sharing_opens_no_case(call: Call, accounts: int, shared: dict[
 
 
 def test_largest_scan_with_one_shared_ip_succeeds(call: Call) -> None:
-    """500 accounts on one IP used to create 124,750 edges and exceed DynamoDB's item limit."""
+    """500 accounts on one IP would be 124,750 pairs. The scan must still fit DynamoDB's item limit."""
     template = mule_ring(1)["events"][0]
     own = ("accountAlias", "vpa", "contact", "deviceId")
     events = [{**template, "eventId": f"e{n}", "ip": "203.0.113.9", **dict.fromkeys(own, f"person-{n}")} for n in range(500)]

@@ -138,23 +138,6 @@ collect. [All scores, control tests and limits](benchmarks/ieee_cis/README.md).
 
 Python 3.12, Pydantic, strict mypy · PyTorch, numpy, XGBoost · AWS SAM · Next.js, TypeScript · 163 Python, 18 frontend and 17 browser tests
 
-## What changed since the first version
-
-The first version (September 2026) scored 100% on easy made-up data. A review in December found that result meaningless, along with bugs that
-would have stopped it on AWS.
-
-| | September 2026 | Now |
-|---|---|---|
-| Model | Logistic regression on neighbour averages | Two-layer relational GraphSAGE + novelty detector |
-| Data | 100 accounts; honest ones shared nothing | 71,851 accounts; families, offices and shops share too |
-| Office Wi-Fi shared by 3 people | Wrongly flagged | Not flagged |
-| Result | 100%, and so did a simple baseline | 81% of rings at 78% precision, against 4 baselines |
-| Real data | None | 590,540 real payments, weaknesses included |
-| Python tests | 25 | 163 |
-
-Bugs fixed include payloads too big for Step Functions, retries that opened duplicate cases, and a Lambda package missing its dependencies.
-[Why each design choice was made](docs/DECISIONS.md).
-
 ## Try it
 
 ```bash

@@ -41,7 +41,7 @@ def test_worlds_are_deterministic_and_never_overlap() -> None:
 
 
 def test_data_contains_the_hard_cases() -> None:
-    """If honest accounts never shared anything, "flag anyone with a link" would score 100% again."""
+    """If honest accounts never shared anything, "flag anyone with a link" would look perfect."""
     worlds = [generate_world(seed) for seed in range(40)]
     scenarios = {name for world in worlds for name in world.scenario.values()}
     assert {"assisted_shop", "small_business", "family", *FRAUD_SCENARIOS} <= scenarios
