@@ -74,7 +74,7 @@ flowchart TB
     W[Payment system] -->|signed webhook| API
     API -->|tokenized batch| S3[(S3)]
     API -->|scan record| DB[(DynamoDB)]
-    API -->|scan ID only| EB[EventBridge]
+    API -->|IDs only| EB[EventBridge]
     EB --> P
     subgraph SF["Step Functions"]
         P[1 Find linked history] --> M[2 Score with the model] --> O[3 Open cases]
