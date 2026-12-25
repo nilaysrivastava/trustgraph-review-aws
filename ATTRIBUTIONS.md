@@ -1,6 +1,6 @@
 # Attributions
 
-This repository does not contain imported images, fonts, logos, testimonials, datasets, model weights, HTML, prose, metrics, or generated outputs from an earlier project or a supplied reference archive. The frontend visual system, CSS, copy, network diagram, AWS diagram, and deterministic browser fixtures were authored for this repository. It uses system fonts and original CSS/SVG markup; there are no external media assets.
+This repository does not contain imported images, fonts, logos, testimonials, datasets, model weights, HTML, prose, metrics, or generated outputs. The only images are screenshots of this app. The frontend visual system, CSS, copy, network diagram, AWS diagram, and deterministic browser fixtures were authored for this repository. It uses system fonts and original CSS/SVG markup; there are no external media assets.
 
 ## Frontend runtime dependencies
 
