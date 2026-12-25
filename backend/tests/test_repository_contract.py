@@ -22,6 +22,7 @@ from backend.domain.models import (
 )
 from backend.repositories.aws import AwsRepository
 from backend.repositories.base import Claim, ConflictError, Repository
+from backend.repositories.memory import InMemoryRepository
 
 
 def make_audit(when: str = "2026-12-01T00:00:00.000000+00:00", **changes: Any) -> AuditRecord:
@@ -208,11 +209,17 @@ def test_only_one_of_many_concurrent_claims_wins(repository: Repository) -> None
 
 
 def test_an_allowance_runs_out_exactly_at_its_limit(repository: Repository) -> None:
-    with ThreadPoolExecutor(8) as pool:
-        granted = list(pool.map(lambda _: repository.take("scans", 3, expires_at=100), range(8)))
-    assert granted.count(True) == 3
+    assert [repository.take("scans", 3, expires_at=100) for _ in range(5)] == [True, True, True, False, False]
     assert repository.take("other", 1, expires_at=100) is True
     assert repository.take("none", 0, expires_at=100) is False
+
+
+def test_an_allowance_holds_under_concurrency() -> None:
+    """In memory only: moto does not lock items. On real DynamoDB, 5 runs of 20 parallel calls each granted exactly 3."""
+    repository = InMemoryRepository()
+    with ThreadPoolExecutor(8) as pool:
+        granted = list(pool.map(lambda _: repository.take("scans", 3, expires_at=100), range(50)))
+    assert granted.count(True) == 3
 
 
 def test_history_returns_other_accounts_until_it_expires(repository: Repository) -> None:

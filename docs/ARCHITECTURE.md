@@ -77,9 +77,11 @@ EventBridge and Secrets Manager (moto), on a table created from the real templat
   be refused.
 - After six guest scans all 4,422 stored items were inside guest workspaces, had an expiry and held no raw identifier.
 - Forty guest sessions requested at once: 12 opened, 28 were throttled.
-- The sample scan (145 accounts, 478 payments) took 10 to 16 seconds in a browser. Median time per warm call: API 12 ms, scoring 0.47 s.
+- The sample scan (145 accounts, 478 payments) takes 4 to 6 seconds in a browser, or 11 after a quiet period. Of about 3 seconds on the server, the
+  history lookup takes 1.5, scoring 0.3 and saving 1.1. A typical API call takes about 10 ms.
+- The guest allowance held under pressure: in five runs of 20 simultaneous requests with a limit of 3, exactly 3 were granted each time.
 
 The first deployment failed and rolled back: the state machine's role could not write its own log. Emulated services had accepted it. A test now
-checks for that permission.
+checks for that permission. The history lookup first took 4 seconds; measuring showed it was short of CPU, so that function now has a whole one.
 
 **Not verified:** heavy traffic, the monthly cost over time, a restore from backup, and Bedrock answers, which are switched off.

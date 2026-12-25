@@ -87,8 +87,8 @@ flowchart TB
 Only IDs travel between steps, so payment data stays in storage and any step can be retried. The website is a folder of static files on Amplify,
 and one template creates everything. Nothing runs while nobody uses it.
 
-Measured on the live system: 10 to 16 seconds from starting the sample scan to the finished graph, and about 12 ms for a typical API call once warm.
-That is light traffic, not a load test. The language model is switched off there, so answers quote the stored evidence.
+Measured on the live system: the sample scan takes 4 to 6 seconds from click to graph, or 11 after a quiet period, and a typical API call about
+10 ms. That is light traffic, not a load test. The language model is switched off there, so answers quote the stored evidence.
 [Full design](docs/ARCHITECTURE.md).
 
 ## The model
@@ -147,7 +147,7 @@ collect. [All scores, control tests and limits](benchmarks/ieee_cis/README.md).
 | A chatbot invents facts | Answers must cite stored evidence and use only its numbers, or they are refused | [`test_domain.py`](backend/tests/test_domain.py) |
 | A model peeks at the future | Tests that no feature uses a later payment or an unconfirmed label | [`test_benchmark.py`](benchmarks/ieee_cis/test_benchmark.py) |
 
-Python 3.12, Pydantic, strict mypy · PyTorch, numpy, XGBoost · AWS SAM · Next.js, TypeScript · 181 Python, 20 frontend and 21 browser tests
+Python 3.12, Pydantic, strict mypy · PyTorch, numpy, XGBoost · AWS SAM · Next.js, TypeScript · 182 Python, 20 frontend and 21 browser tests
 
 ## Run it yourself
 
