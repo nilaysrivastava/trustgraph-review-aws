@@ -14,6 +14,11 @@ export function ProtectedPage({ children }: { children: ReactNode }) {
     if (auth.status === "anonymous") router.replace(`/login?next=${encodeURIComponent(pathname)}`);
   }, [auth.status, pathname, router]);
 
+  // Next.js keeps the scroll position when the new page's top is in view, but the sticky header covers that part.
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }, [pathname]);
+
   if (auth.status === "loading" || auth.status === "anonymous") {
     return (
       <main className="page-shell" aria-busy="true">

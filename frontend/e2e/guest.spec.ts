@@ -12,7 +12,10 @@ test("a visitor opens a private workspace, scans, decides, and overturns as the 
   await page.getByRole("button", { name: /start backend scan/i }).click();
   await expect(page.getByRole("group", { name: /account network/i })).toBeVisible({ timeout: 15_000 });
 
+  await page.evaluate(() => window.scrollTo({ top: 60, behavior: "instant" }));
   await page.getByRole("link", { name: "Cases" }).click();
+  await page.locator(".case-card").first().waitFor();
+  expect(await page.evaluate(() => window.scrollY), "a new page starts at its top, not under the sticky header").toBe(0);
   await page.locator(".case-card").first().click();
   await expect(page).toHaveURL(/\/case\?id=/);
   const caseUrl = page.url();

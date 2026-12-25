@@ -4,7 +4,12 @@
 
 Finds groups of payment accounts that may be working together, explains why, and leaves the decision to a person.
 
-**Status:** complete local application and AWS template, not deployed. The app and its model use synthetic data only. The methods were also
+### [Try the live demo](https://main.ddjyqasxhf3qa.amplifyapp.com)
+
+No sign-up. You get a private workspace for a day: scan a batch of fictional payments, open a fraud ring, decide, then switch reviewer and overturn
+the decision.
+
+**Status:** running on AWS as a demonstration. The app and its model use synthetic data only. The methods were also
 [tested on 590,540 real card payments](benchmarks/ieee_cis/README.md).
 
 ![Accounts linked by shared identifiers after one scan](docs/images/scan-network.jpg)
@@ -64,7 +69,8 @@ What makes a case trustworthy:
 
 ```mermaid
 flowchart TB
-    U[Analyst] -->|login with role| API[API Gateway + Lambda]
+    G[Visitor] -->|private one-day workspace| API[API Gateway + Lambda]
+    U[Analyst] -->|login with role| API
     W[Payment system] -->|signed webhook| API
     API -->|tokenized batch| S3[(S3)]
     API -->|scan record| DB[(DynamoDB)]
@@ -75,11 +81,15 @@ flowchart TB
     end
     SF <--> S3
     SF <--> DB
-    API -.->|redacted question + evidence| LLM[Bedrock]
+    API -.->|redacted question + evidence| LLM[Bedrock, optional]
 ```
 
-Only the scan ID travels between steps, so payment data stays in storage and any step can be retried. This is tested against emulated AWS
-services, not a real account. [Full design](docs/ARCHITECTURE.md).
+Only IDs travel between steps, so payment data stays in storage and any step can be retried. The website is a folder of static files on Amplify,
+and one template creates everything. Nothing runs while nobody uses it.
+
+Measured on the live system: 10 to 16 seconds from starting the sample scan to the finished graph, and about 12 ms for a typical API call once warm.
+That is light traffic, not a load test. The language model is switched off there, so answers quote the stored evidence.
+[Full design](docs/ARCHITECTURE.md).
 
 ## The model
 
@@ -130,21 +140,24 @@ collect. [All scores, control tests and limits](benchmarks/ieee_cis/README.md).
 | Phone numbers can be guessed from a plain hash | HMAC tokens with a secret key, separate for each field | [`test_domain.py`](backend/tests/test_domain.py) |
 | AWS may deliver an event twice | Case IDs come from the scan and its members, so a repeat finds the same case | [`test_workflow.py`](backend/tests/test_workflow.py) |
 | Two analysts decide at once | Version check; decision, history, audit event and counters commit in one transaction | [`test_repository_contract.py`](backend/tests/test_repository_contract.py) |
+| Strangers share one public demo | A signed session names the workspace, which is part of every database and file key; scans are capped per visitor and per day | [`test_guests.py`](backend/tests/test_guests.py) |
 | Tests pass in memory but fail on AWS | One test suite runs against both in-memory and emulated DynamoDB storage | [`test_repository_contract.py`](backend/tests/test_repository_contract.py) |
 | A ring splits its payments over several days | New payments are matched with 30 days of identifier history | [`test_api.py`](backend/tests/test_api.py) |
 | Training and serving code drift apart | Shared features, and a test that numpy and PyTorch give the same scores | [`test_model.py`](model_pipeline/tests/test_model.py) |
 | A chatbot invents facts | Answers must cite stored evidence and use only its numbers, or they are refused | [`test_domain.py`](backend/tests/test_domain.py) |
 | A model peeks at the future | Tests that no feature uses a later payment or an unconfirmed label | [`test_benchmark.py`](benchmarks/ieee_cis/test_benchmark.py) |
 
-Python 3.12, Pydantic, strict mypy · PyTorch, numpy, XGBoost · AWS SAM · Next.js, TypeScript · 163 Python, 18 frontend and 17 browser tests
+Python 3.12, Pydantic, strict mypy · PyTorch, numpy, XGBoost · AWS SAM · Next.js, TypeScript · 181 Python, 20 frontend and 21 browser tests
 
-## Try it
+## Run it yourself
+
+The [live demo](https://main.ddjyqasxhf3qa.amplifyapp.com) needs nothing. To run it on your computer:
 
 ```bash
 make install && make dev    # Python 3.12, Node 22.13+
 ```
 
-Open http://127.0.0.1:3100, sign in with any email, and scan the bundled batch. The [three-minute demo](docs/DEMO_SCRIPT.md) shows what to
+Open http://127.0.0.1:3100 and scan the bundled batch. The [three-minute demo](docs/DEMO_SCRIPT.md) shows what to
 look at.
 
 ## Read more

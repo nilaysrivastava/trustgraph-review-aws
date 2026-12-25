@@ -17,7 +17,7 @@ flowchart LR
     W <--> DDB
     W <--> S3
     M <--> S3
-    API -->|redacted question + evidence| Bedrock
+    API -.->|redacted question + evidence| Bedrock[Bedrock, optional]
 ```
 
 ## One scan
@@ -68,6 +68,18 @@ A guest's items have the same shape with `GUEST#workspace#` in front of every pa
 
 ## What has been verified
 
-Unit, contract, browser and packaging tests run on every push. The AWS adapter and all Lambda handlers run against **emulated** DynamoDB, S3,
-EventBridge and Secrets Manager (moto), on a table created from the real template. **Nothing has been deployed**, so IAM evaluation, Cognito
-sign-in, cold starts, latency, cost and live Bedrock answers are unmeasured.
+**On every push:** unit, contract, browser and packaging tests. The AWS adapter and all Lambda handlers run against emulated DynamoDB, S3,
+EventBridge and Secrets Manager (moto), on a table created from the real template.
+
+**On the live stack** (Sydney, 25 December 2026):
+
+- [`scripts/deployed_smoke.sh`](../scripts/deployed_smoke.sh) passes: scan, question, decision, overturn, audit trail, and every request that must
+  be refused.
+- After six guest scans all 4,422 stored items were inside guest workspaces, had an expiry and held no raw identifier.
+- Forty guest sessions requested at once: 12 opened, 28 were throttled.
+- The sample scan (145 accounts, 478 payments) took 10 to 16 seconds in a browser. Median time per warm call: API 12 ms, scoring 0.47 s.
+
+The first deployment failed and rolled back: the state machine's role could not write its own log. Emulated services had accepted it. A test now
+checks for that permission.
+
+**Not verified:** heavy traffic, the monthly cost over time, a restore from backup, and Bedrock answers, which are switched off.

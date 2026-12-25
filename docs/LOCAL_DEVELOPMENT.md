@@ -4,7 +4,7 @@ Needs Python 3.12 and Node 22.13 or newer.
 
 ```bash
 make install
-make dev      # http://127.0.0.1:3100, sign in with any email and password
+make dev      # http://127.0.0.1:3100, open the demo or sign in with any email and password
 ```
 
 `make dev` runs the real API code, model and scan pipeline on in-memory storage. Data is lost on restart. Sign-in is a development stand-in that

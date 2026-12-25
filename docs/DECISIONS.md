@@ -55,7 +55,7 @@ image would add a registry and a build step. *Revisit:* if serving ever needs Py
 
 ## Known limits
 
-- The app and its model use synthetic data only, and nothing is deployed. The shipped model scored no better than chance on real card payments.
+- The app and its model use synthetic data only, and the live site is a demonstration. The shipped model scored no better than chance on real card payments.
 - Two scans running at the same moment do not see each other's identifiers.
 - All analysts see all cases. Guest workspaces already put a tenant in every key, but staff accounts are not assigned to one.
 - History keeps the latest event per account and identifier, not every event.

@@ -4,8 +4,8 @@ info:
   version: 2.0.0
   description: Human-in-the-loop review of linked-account payment risk. Synthetic data only. Analysts read and write; auditors read; guests work in a private workspace that lasts a day.
 servers:
-  - url: https://example.execute-api.ap-south-1.amazonaws.com/dev
-    description: Placeholder shape only; no deployment is claimed.
+  - url: https://tbbib1duh4.execute-api.ap-southeast-2.amazonaws.com/demo
+    description: Live demonstration. Start with POST /v1/guest/session.
 security:
   - cognitoJwt: []
 paths:
