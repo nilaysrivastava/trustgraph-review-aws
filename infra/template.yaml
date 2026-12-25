@@ -123,7 +123,7 @@ Resources:
       Runtime: python3.12
       Architectures: [arm64]
       Handler: backend.functions.workflow.app.handler
-      MemorySize: 1024
+      MemorySize: 1769  # one whole CPU: looking up some 700 identifiers is limited by CPU, not by DynamoDB
       Timeout: 60
       Policies: [!Ref DataAccessPolicy]
 

@@ -22,7 +22,6 @@ Exact versions and the complete transitive dependency graph are recorded in `fro
 
 - PyTorch and scikit-learn (BSD-3-Clause), for offline training only.
 - boto3, botocore, Pydantic, NumPy, pytest, Hypothesis, moto, Ruff, mypy, PyYAML, uv, and pip-audit under their respective upstream licences. Production and development resolution is hash-locked in `backend/requirements.lock` and `backend/requirements-dev.lock`.
-- AWS Lambda Python 3.12 public base image, pinned by digest in the inference Dockerfile.
 - AWS SAM CLI, cfn-lint, Gitleaks, npm audit, and pip-audit are validation tools; they are not shipped in the application runtime.
 
 All demonstration data and model artifacts are generated locally from synthetic repository code and reserved example identifiers/IP ranges. The application uses no external dataset or pretrained model weights.

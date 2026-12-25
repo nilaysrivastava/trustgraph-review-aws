@@ -58,10 +58,10 @@ export default function ScanPage() {
       idempotencyKey.current ??= crypto.randomUUID();
       let current = await api.createScan(payload, idempotencyKey.current, controller.signal); setScan(current);
       let delay = 800;
-      for (let attempt = 0; attempt < 20 && (current.status === "queued" || current.status === "running"); attempt += 1) {
+      for (let attempt = 0; attempt < 60 && (current.status === "queued" || current.status === "running"); attempt += 1) {
         await new Promise((resolve) => setTimeout(resolve, delay));
         if (controller.signal.aborted) return;
-        current = await api.getScan(current.scanId, controller.signal); setScan(current); delay = Math.min(Math.round(delay * 1.5), 5_000);
+        current = await api.getScan(current.scanId, controller.signal); setScan(current); delay = Math.min(Math.round(delay * 1.2), 1_500);
       }
       if (current.status === "queued" || current.status === "running") setError("Polling stopped after the bounded wait. You can safely start a fresh request or revisit the scan later.");
       else idempotencyKey.current = undefined;
