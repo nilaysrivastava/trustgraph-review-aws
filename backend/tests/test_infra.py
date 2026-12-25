@@ -73,7 +73,7 @@ def test_data_policy_is_least_privilege_and_audit_is_append_only() -> None:
     assert {"dynamodb:UpdateItem", "dynamodb:DeleteItem"} <= set(deny["Action"])
     assert deny["Condition"]["ForAnyValue:StringLike"]["dynamodb:LeadingKeys"] == ["AUDIT#*", "GUEST#*#AUDIT#*"]
     text = (ROOT / "infra" / "template.yaml").read_text()
-    assert 'Resource: "*"' not in text and "CrudPolicy" not in text
+    assert text.count('Resource: "*"') == 1 and "CrudPolicy" not in text, "only log delivery needs a wildcard"
 
 
 def test_workflow_passes_only_ids_retries_and_records_failure() -> None:
@@ -84,6 +84,9 @@ def test_workflow_passes_only_ids_retries_and_records_failure() -> None:
         assert set(state["Parameters"]["Payload"]) <= {"scanId.$", "workspace.$", "step"}
         assert state["Retry"][0] == {"ErrorEquals": ["ConflictError"], "MaxAttempts": 0}
         assert name == "RecordFailure" or state["Catch"][0]["Next"] == "RecordFailure"
+    # Emulated services accept a state machine that may not write its own log. Real CloudFormation does not.
+    policies = properties("ScanStateMachine")["Policies"]
+    assert any("logs:CreateLogDelivery" in item["Action"] for policy in policies for item in policy.get("Statement", []))
     target = properties("ScanRequestedRule")["Targets"][0]
     assert target["DeadLetterConfig"] and target["RetryPolicy"]
 
@@ -93,7 +96,7 @@ def test_data_stores_are_encrypted_private_recoverable_and_retained() -> None:
     assert table["PointInTimeRecoverySpecification"]["PointInTimeRecoveryEnabled"] is True
     assert table["SSESpecification"]["SSEEnabled"] is True and table["TimeToLiveSpecification"]["AttributeName"] == "expiresAt"
     assert all(bucket["PublicAccessBlockConfiguration"].values())
-    assert {RESOURCES[name]["DeletionPolicy"] for name in ("ApplicationTable", "ArtifactBucket")} == {"Retain"}
+    assert {RESOURCES[name]["DeletionPolicy"] for name in ("ApplicationTable", "ArtifactBucket")} == {"RetainExceptOnCreate"}
     # Payment documents expire. The aliased graph shown next to a case does not.
     expiring = {rule["Prefix"] for rule in bucket["LifecycleConfiguration"]["Rules"]}
     assert expiring == {"scans/input/", "scans/window/", "scans/analysis/", "guests/"}
@@ -124,7 +127,7 @@ def test_browser_may_only_contact_the_api_and_cognito() -> None:
 def test_secrets_are_generated_by_aws_and_never_written_down() -> None:
     for name in ("TokenizationSecret", "WebhookSecret"):
         assert properties(name)["GenerateSecretString"]["PasswordLength"] >= 32 and "SecretString" not in properties(name)
-    assert RESOURCES["TokenizationSecret"]["DeletionPolicy"] == "Retain"
+    assert RESOURCES["TokenizationSecret"]["DeletionPolicy"] == "RetainExceptOnCreate"
 
 
 def test_repository_contains_no_aws_account_number() -> None:

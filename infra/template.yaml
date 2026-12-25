@@ -246,6 +246,11 @@ Resources:
       Policies:
         - LambdaInvokePolicy: {FunctionName: !Ref WorkflowFunction}
         - LambdaInvokePolicy: {FunctionName: !Ref InferenceFunction}
+        - Statement:
+            - Sid: DeliverErrorLogs  # these actions accept no narrower resource
+              Effect: Allow
+              Action: ["logs:CreateLogDelivery", "logs:GetLogDelivery", "logs:UpdateLogDelivery", "logs:DeleteLogDelivery", "logs:ListLogDeliveries", "logs:PutResourcePolicy", "logs:DescribeResourcePolicies", "logs:DescribeLogGroups"]
+              Resource: "*"
       Logging:
         Destinations: [{CloudWatchLogsLogGroup: {LogGroupArn: !GetAtt StateMachineLogGroup.Arn}}]
         IncludeExecutionData: false
@@ -316,7 +321,7 @@ Resources:
 
   ApplicationTable:
     Type: AWS::DynamoDB::Table
-    DeletionPolicy: Retain
+    DeletionPolicy: RetainExceptOnCreate
     UpdateReplacePolicy: Retain
     Properties:
       BillingMode: PAY_PER_REQUEST
@@ -337,7 +342,7 @@ Resources:
 
   ArtifactBucket:
     Type: AWS::S3::Bucket
-    DeletionPolicy: Retain
+    DeletionPolicy: RetainExceptOnCreate
     UpdateReplacePolicy: Retain
     Properties:
       BucketEncryption: {ServerSideEncryptionConfiguration: [{ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}}]}
@@ -365,7 +370,7 @@ Resources:
 
   TokenizationSecret:
     Type: AWS::SecretsManager::Secret
-    DeletionPolicy: Retain
+    DeletionPolicy: RetainExceptOnCreate
     UpdateReplacePolicy: Retain
     Properties:
       Description: Key behind the tokens that replace identifiers. Losing it breaks every link to stored history
