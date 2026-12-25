@@ -19,7 +19,8 @@ None of this is in the app. It needs columns that the app does not collect.
 - Split by time: settings were chosen on weeks 0 to 18, then weeks 20 to 25 were scored (79,096 account-weeks, 2.8% fraud).
 - A confirmed fraud counts as known only 30 days after the payment. No label from the test weeks is used, except in the row marked \*.
 - Ranges are 95% intervals from resampling cards, so payments on one card stay together.
-- Runs used a [public Kaggle notebook](https://www.kaggle.com/code/nilayy21/notebook55c43fc11b) on 2026-12-24. Every number here is in [`results/`](results), which holds totals only.
+- Runs used a [public Kaggle notebook](https://www.kaggle.com/code/nilayy21/trustgraph-on-ieee-cis-time-safe-fraud-test)
+  on 2026-12-24. Every number here is in [`results/`](results), which holds totals only.
 
 ## Test 1: the graph model
 
