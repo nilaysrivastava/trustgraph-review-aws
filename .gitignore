@@ -23,3 +23,5 @@ cdk.out/
 *.key
 .coverage
 .hypothesis/
+# Written by `next dev`
+frontend/AGENTS.md

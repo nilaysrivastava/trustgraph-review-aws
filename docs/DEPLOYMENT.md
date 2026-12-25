@@ -21,3 +21,12 @@ The bootstrap template and full SAM template intentionally use the same `Inferen
 - API Gateway, Lambda, Step Functions Express, EventBridge, Bedrock, CloudWatch, S3, DynamoDB on-demand, ECR storage/scanning, Cognito, and Amplify Hosting can incur charges.
 - Lambda inference concurrency is capped at five. DynamoDB is on-demand. ECR retains ten images. Tokenized batches in S3 and their noncurrent versions expire after seven days. Log retention is 14 or 30 days.
 - Retained S3 and DynamoDB resources continue to store data and may continue to cost money after stack deletion. No numeric cost estimate is claimed without a deployed workload and account pricing.
+
+## Removing it
+
+```bash
+./scripts/teardown_stack.sh trustgraph-dev --confirm=trustgraph-dev ap-south-1
+```
+
+The script refuses a name that does not match its confirmation and deletes only that stack. The DynamoDB table and S3 bucket are kept on purpose:
+check that nothing in them is needed, then delete them by hand. Secrets, Amplify and the alarm topic are not part of the stack.
